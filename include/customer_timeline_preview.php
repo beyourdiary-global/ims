@@ -519,6 +519,15 @@ if (!function_exists('customerTimelineHandleFollowUpReviewPost')) {
             // must not print the same message a second time.
             unset($_SESSION['customer_timeline_flash']);
             $fragments = customerTimelinePreviewBuildPageHtml($connect, $platform, $customerId);
+            // The page has already been built into the output buffer by the time this runs:
+            // menuHeader.php is included near the top of the customer page, long before the
+            // review POST is handled. Without discarding that buffer the response would be a
+            // whole HTML document followed by the JSON payload, and the browser's
+            // JSON.parse would fail with "Unexpected response from the server" even though
+            // the action itself succeeded.
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
             if (!headers_sent()) {
                 header('Content-Type: application/json; charset=UTF-8');
             }
@@ -533,6 +542,11 @@ if (!function_exists('customerTimelineHandleFollowUpReviewPost')) {
         }
 
         $redirectUrl = $returnUrl . '#customer-follow-up-workflow';
+        // Same reason as the JSON branch: discard the buffered page so the Location header
+        // is not preceded by a full document the browser would otherwise have to parse.
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
         if (!headers_sent()) {
             header('Location: ' . $redirectUrl);
         } else {
