@@ -669,6 +669,113 @@ if (!function_exists('customerTimelinePreviewRenderRevisionHistory')) {
     }
 }
 
+if (!function_exists('customerTimelineParseNoteFields')) {
+    /**
+     * Split a follow-up note into its labelled fields.
+     *
+     * The note body is written as one run of "Label: value" pairs, so the collapsed
+     * preview and the expanded body both showed the same block of field names. Parsing
+     * the labels out lets the timeline show a compact field list and keep the message
+     * text as its own block.
+     *
+     * Labels are matched left to right against the raw text, earliest match wins, so a
+     * short label can never consume the start of a longer one.
+     */
+    function customerTimelineParseNoteFields($content)
+    {
+        $raw = (string) $content;
+        if (trim($raw) === '') {
+            return array();
+        }
+        $raw = str_replace(array("\r\n", "\r"), "\n", $raw);
+
+        $labels = array(
+            'Message Shortcut Content',
+            'Message Shortcut',
+            'Follow-Up Date (Before)',
+            'Follow-Up Date (After)',
+            'Follow-Up Action',
+            'Follow-Up Round',
+            'Next Follow-Up Date',
+            'Follow-Up Date',
+            'Customer / Username',
+            'WhatsApp / Contact No',
+            'Action Time',
+            'Action By',
+            'Order No',
+            'Platform',
+            'Reason',
+            'Tag (Lost)',
+            'Tag',
+        );
+
+        $quoted = array();
+        foreach ($labels as $label) {
+            $quoted[] = preg_quote($label, '/');
+        }
+        $pattern = '/(?:^|(?<=\s))(' . implode('|', $quoted) . ')\s*:\s*/u';
+
+        if (!preg_match_all($pattern, $raw, $matches, PREG_OFFSET_CAPTURE)) {
+            return array();
+        }
+
+        $fields = array();
+        $count = count($matches[0]);
+        for ($i = 0; $i < $count; $i++) {
+            $label = $matches[1][$i][0];
+            $valueStart = $matches[0][$i][1] + strlen($matches[0][$i][0]);
+            $valueEnd = $i + 1 < $count ? $matches[0][$i + 1][1] : strlen($raw);
+            $value = trim(substr($raw, $valueStart, $valueEnd - $valueStart));
+            $value = trim(preg_replace('/\s+/u', ' ', $value));
+            $fields[] = array('label' => $label, 'value' => $value);
+        }
+
+        return $fields;
+    }
+}
+
+if (!function_exists('customerTimelineRenderNoteFields')) {
+    /**
+     * Render parsed fields as a two-column list, with the message body separated out.
+     */
+    function customerTimelineRenderNoteFields($fields)
+    {
+        if (empty($fields)) {
+            return '';
+        }
+
+        $messageBody = '';
+        $rows = array();
+        foreach ($fields as $field) {
+            if ($field['label'] === 'Message Shortcut Content') {
+                $messageBody = $field['value'];
+                continue;
+            }
+            if ($field['value'] === '') {
+                continue;
+            }
+            $rows[] = $field;
+        }
+
+        $html = '';
+        if (!empty($rows)) {
+            $html .= '<dl class="ct-fields">';
+            foreach ($rows as $row) {
+                $html .= '<div class="ct-field"><dt>' . customerTimelinePreviewEscape($row['label'])
+                    . '</dt><dd>' . customerTimelinePreviewEscape($row['value']) . '</dd></div>';
+            }
+            $html .= '</dl>';
+        }
+
+        if ($messageBody !== '') {
+            $html .= '<div class="ct-message"><div class="ct-message-label">Messages in this round</div>'
+                . '<div class="ct-message-body">' . nl2br(customerTimelinePreviewEscape($messageBody)) . '</div></div>';
+        }
+
+        return $html;
+    }
+}
+
 if (!function_exists('customerTimelinePreviewRenderNoteEvent')) {
     function customerTimelinePreviewRenderNoteEvent($connect, $row, $title, $timestamp, $roundLabel = '')
     {
@@ -692,14 +799,24 @@ if (!function_exists('customerTimelinePreviewRenderNoteEvent')) {
         $html .= '</div><time class="ct-event-time">' . customerTimelinePreviewEscape($timestamp !== '' ? $timestamp : 'Time unavailable') . '</time></header>';
 
         if ($plainContent !== '') {
-            $contentHtml = function_exists('urlRenderUserRecordLogContentHtml')
-                ? urlRenderUserRecordLogContentHtml($content)
-                : nl2br(customerTimelinePreviewEscape(strip_tags($content)));
-            if (function_exists('mb_strlen') ? mb_strlen($plainContent, 'UTF-8') > 260 : strlen($plainContent) > 260) {
-                $excerpt = function_exists('mb_substr') ? mb_substr($plainContent, 0, 260, 'UTF-8') : substr($plainContent, 0, 260);
-                $html .= '<details class="ct-content-details"><summary>' . customerTimelinePreviewEscape($excerpt) . '…</summary><div class="ct-event-content">' . $contentHtml . '</div></details>';
+            // A follow-up note carries labelled fields; show them as a list and keep the
+            // message text in its own block. Printing the raw run inside a <details>
+            // summary made the collapsed line repeat the expanded body verbatim.
+            $fields = customerTimelineParseNoteFields($content);
+            $fieldsHtml = customerTimelineRenderNoteFields($fields);
+
+            if ($fieldsHtml !== '') {
+                $html .= '<div class="ct-event-content">' . $fieldsHtml . '</div>';
             } else {
-                $html .= '<div class="ct-event-content">' . $contentHtml . '</div>';
+                $contentHtml = function_exists('urlRenderUserRecordLogContentHtml')
+                    ? urlRenderUserRecordLogContentHtml($content)
+                    : nl2br(customerTimelinePreviewEscape(strip_tags($content)));
+                if (function_exists('mb_strlen') ? mb_strlen($plainContent, 'UTF-8') > 260 : strlen($plainContent) > 260) {
+                    $excerpt = function_exists('mb_substr') ? mb_substr($plainContent, 0, 260, 'UTF-8') : substr($plainContent, 0, 260);
+                    $html .= '<details class="ct-content-details"><summary>' . customerTimelinePreviewEscape($excerpt) . '…</summary><div class="ct-event-content">' . $contentHtml . '</div></details>';
+                } else {
+                    $html .= '<div class="ct-event-content">' . $contentHtml . '</div>';
+                }
             }
         }
         $html .= customerTimelinePreviewRenderAttachmentLinks($attachments);
@@ -1411,6 +1528,14 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
                 .customer-timeline-preview .ct-event-time { color:#536c7b; font-size:.83rem; font-variant-numeric:tabular-nums; white-space:nowrap; }
                 .customer-timeline-preview .ct-event-meta { color:#6a7d89; font-size:.79rem; margin-top:.35rem; }
                 .customer-timeline-preview .ct-event-summary,.customer-timeline-preview .ct-event-content { margin-top:.5rem; overflow-wrap:anywhere; }
+                .customer-timeline-preview .ct-fields { margin:.1rem 0 0; display:grid; gap:.28rem; }
+                .customer-timeline-preview .ct-field { display:grid; grid-template-columns:minmax(9.5rem,auto) 1fr; gap:.2rem .85rem; align-items:baseline; padding:.22rem 0; border-bottom:1px dashed #edf1f4; }
+                .customer-timeline-preview .ct-field:last-child { border-bottom:0; }
+                .customer-timeline-preview .ct-field dt { margin:0; color:#5b7285; font-size:.8rem; font-weight:600; white-space:nowrap; }
+                .customer-timeline-preview .ct-field dd { margin:0; color:#1f3542; font-size:.9rem; overflow-wrap:anywhere; }
+                .customer-timeline-preview .ct-message { margin-top:.7rem; border:1px solid #dde8ef; border-left:3px solid #26749c; border-radius:0 .3rem .3rem 0; background:#f7fafc; padding:.55rem .8rem; }
+                .customer-timeline-preview .ct-message-label { color:#3d6580; font-size:.74rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; margin-bottom:.3rem; }
+                .customer-timeline-preview .ct-message-body { color:#1f3542; font-size:.9rem; line-height:1.65; overflow-wrap:anywhere; }
                 .customer-timeline-preview .ct-content-details { margin-top:.5rem; }
                 .customer-timeline-preview .ct-content-details summary,.customer-timeline-preview .ct-revisions summary,.customer-timeline-preview .ct-message-change summary { cursor:pointer; color:#365c76; overflow-wrap:anywhere; }
                 .customer-timeline-preview .ct-message-change { margin-top:.55rem; }
