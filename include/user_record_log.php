@@ -3030,6 +3030,97 @@ if (!function_exists('urlRenderUserRecordLogModule')) {
                     margin-top: 0.9rem;
                 }
 
+                /* Conversation digest. Stored content is sanitised: every attribute is
+                   stripped, so these blocks must be styled by class name rather than by
+                   inline styles written at save time. */
+                .user-record-log-module .url-log-content .ct-digest-head {
+                    background: #173b50;
+                    color: #fff;
+                    padding: 10px 14px;
+                    border-radius: 8px 8px 0 0;
+                    font-weight: 600;
+                }
+                .user-record-log-module .url-log-content .ct-digest-head .meta {
+                    font-weight: 400;
+                    font-size: 12px;
+                    color: #bcd3df;
+                    margin-left: 10px;
+                }
+                .user-record-log-module .url-log-content .ct-digest-box {
+                    background: #f7fbfc;
+                    border: 1px solid #d8e2e8;
+                    border-top: 0;
+                    padding: 12px 14px;
+                }
+                .user-record-log-module .url-log-content .ct-digest-box.warn {
+                    background: #fdfbf6;
+                }
+                .user-record-log-module .url-log-content .ct-digest-box.next {
+                    background: #f4f9f4;
+                    border-radius: 0 0 8px 8px;
+                    padding-bottom: 14px;
+                }
+                .user-record-log-module .url-log-content .ct-digest-label {
+                    font-weight: 600;
+                    font-size: 13px;
+                    color: #1c5b7d;
+                    margin-bottom: 6px;
+                }
+                .user-record-log-module .url-log-content .ct-digest-box.warn .ct-digest-label { color: #8a6a1c; }
+                .user-record-log-module .url-log-content .ct-digest-box.next .ct-digest-label { color: #2b6640; }
+                .user-record-log-module .url-log-content .ct-digest-box ul {
+                    margin: 0;
+                    padding-left: 20px;
+                    line-height: 1.8;
+                }
+                .user-record-log-module .url-log-content .ct-day {
+                    border-top: 1px solid #e2eaef;
+                    padding-top: 10px;
+                    margin-top: 14px;
+                }
+                .user-record-log-module .url-log-content .ct-day-title {
+                    font-weight: 600;
+                    color: #173b50;
+                    font-size: 15px;
+                }
+                .user-record-log-module .url-log-content .ct-day-title .meta {
+                    font-weight: 400;
+                    font-size: 12px;
+                    color: #6b7c86;
+                    margin-left: 10px;
+                }
+                .user-record-log-module .url-log-content .ct-said {
+                    background: #eef7f1;
+                    border-left: 3px solid #2b6640;
+                    padding: 9px 12px;
+                    margin: 8px 0;
+                    border-radius: 0 4px 4px 0;
+                    color: #1f5c33;
+                }
+                .user-record-log-module .url-log-content .ct-reply {
+                    background: #eef4f8;
+                    border-left: 3px solid #1c5b7d;
+                    padding: 9px 12px;
+                    margin: 8px 0;
+                    border-radius: 0 4px 4px 0;
+                    color: #134a66;
+                }
+                .user-record-log-module .url-log-content .ct-said .who,
+                .user-record-log-module .url-log-content .ct-reply .who {
+                    font-weight: 600;
+                    font-size: 13px;
+                    margin-bottom: 2px;
+                }
+                .user-record-log-module .url-log-content .ct-line {
+                    margin: 3px 0;
+                    line-height: 1.75;
+                }
+                .user-record-log-module .url-log-content .ct-time {
+                    color: #5b8ca6;
+                    margin-right: 6px;
+                }
+                .user-record-log-module .url-log-content .ct-said .ct-time { color: #4a8560; }
+
                 .user-record-log-module .url-log-content > h1,
                 .user-record-log-module .url-log-content > h2,
                 .user-record-log-module .url-log-content > h3,
