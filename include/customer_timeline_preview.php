@@ -769,10 +769,64 @@ if (!function_exists('customerTimelineRenderNoteFields')) {
 
         if ($messageBody !== '') {
             $html .= '<div class="ct-message"><div class="ct-message-label">Messages in this round</div>'
-                . '<div class="ct-message-body">' . nl2br(customerTimelinePreviewEscape($messageBody)) . '</div></div>';
+                . '<div class="ct-message-body">' . customerTimelineFormatMessageBody($messageBody) . '</div></div>';
         }
 
         return $html;
+    }
+}
+
+if (!function_exists('customerTimelineFormatMessageBody')) {
+    /**
+     * Give a stored message its paragraphs back.
+     *
+     * The value is saved with its line breaks flattened, so the body arrives as one
+     * unbroken run and nl2br has nothing to break on. Split on sentence ends instead,
+     * and treat a run of emoji or a numbered marker as the start of a new line, which
+     * is how these templates are written in the editor.
+     */
+    function customerTimelineFormatMessageBody($body)
+    {
+        $text = trim((string) $body);
+        if ($text === '') {
+            return '';
+        }
+
+        $text = str_replace(array("\r\n", "\r"), "\n", $text);
+
+        // Already paragraph-separated: just honour the existing breaks.
+        if (strpos($text, "\n") !== false) {
+            return nl2br(customerTimelinePreviewEscape($text));
+        }
+
+        // Many templates carry an explicit divider between the Chinese and English
+        // versions, or between sections. That divider survives the flattening, so use
+        // it as the paragraph boundary rather than guessing from punctuation.
+        $text = preg_replace('/\s*-{3,}\s*/u', "\n---\n", $text);
+        // A dash or middot bullet starts a line. Numbered lists are deliberately left
+        // alone: the stored text has lost its line breaks and the digits often end up
+        // out of order, so guessing an item boundary there invents structure rather
+        // than restoring it.
+        $text = preg_replace('/\s+(?=[·•]\s)/u', "\n", $text);
+        // Break after a sentence end, but only when the next character actually starts a
+        // new sentence. A closing bracket or quote belongs to the sentence before it, and
+        // a trailing emoji stays with the line it decorates.
+        $text = preg_replace('/(?<=[。！？!?])[ \t]*(?=[^\s）)」』”’"\'\]\p{So}])/u', "\n", $text);
+
+        $parts = array();
+        foreach (explode("\n", $text) as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            if ($line === '---') {
+                $parts[] = '<hr class="ct-message-divider" />';
+                continue;
+            }
+            $parts[] = customerTimelinePreviewEscape($line);
+        }
+
+        return implode('<br />', $parts);
     }
 }
 
@@ -1536,6 +1590,7 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
                 .customer-timeline-preview .ct-message { margin-top:.7rem; border:1px solid #dde8ef; border-left:3px solid #26749c; border-radius:0 .3rem .3rem 0; background:#f7fafc; padding:.55rem .8rem; }
                 .customer-timeline-preview .ct-message-label { color:#3d6580; font-size:.74rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; margin-bottom:.3rem; }
                 .customer-timeline-preview .ct-message-body { color:#1f3542; font-size:.9rem; line-height:1.65; overflow-wrap:anywhere; }
+                .customer-timeline-preview .ct-message-divider { border:0; border-top:1px dashed #c3d4df; margin:.55rem 0; }
                 .customer-timeline-preview .ct-content-details { margin-top:.5rem; }
                 .customer-timeline-preview .ct-content-details summary,.customer-timeline-preview .ct-revisions summary,.customer-timeline-preview .ct-message-change summary { cursor:pointer; color:#365c76; overflow-wrap:anywhere; }
                 .customer-timeline-preview .ct-message-change { margin-top:.55rem; }
