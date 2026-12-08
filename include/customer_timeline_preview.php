@@ -874,6 +874,12 @@ if (!function_exists('customerTimelinePreviewRenderNoteEvent')) {
             }
         }
         $html .= customerTimelinePreviewRenderAttachmentLinks($attachments);
+        $html .= customerTimelinePreviewRenderFollowUpContext($row);
+        $html .= customerTimelinePreviewRenderHistoryList($connect, $row);
+        $html .= customerTimelinePreviewRenderRecordToolbar($row, array(
+            'attachments' => $attachments,
+            'attachment_links' => customerTimelinePreviewBuildAttachmentArchive($attachments),
+        ));
         $html .= customerTimelinePreviewRenderRevisionHistory($row, $connect);
 
         if ($updatedAt !== '' && $updatedAt !== $createdAt) {
@@ -1314,13 +1320,1264 @@ if (!function_exists('customerTimelinePreviewRenderFollowUpWorkflow')) {
     }
 }
 
+if (!function_exists('customerTimelinePreviewIsActionAllowed')) {
+    function customerTimelinePreviewIsActionAllowed($connect)
+    {
+        if (!function_exists('checkPinByGroupId') || !function_exists('isActionAllowed')) {
+            return false;
+        }
+        return isActionAllowed('View', checkPinByGroupId($connect, 38));
+    }
+}
+
+if (!function_exists('customerTimelinePreviewCanManageRecords')) {
+    function customerTimelinePreviewCanManageRecords($connect, $canManageRecords)
+    {
+        // $canManageRecords is resolved on the customer page (it already knows the page
+        // action it opened with) and passed in by the caller.
+        return $canManageRecords && customerTimelinePreviewIsActionAllowed($connect);
+    }
+}
+
+if (!function_exists('customerTimelinePreviewCanEditRecord')) {
+    function customerTimelinePreviewCanEditRecord($row)
+    {
+        $createdAt = trim((string) (isset($row['created_at']) ? $row['created_at'] : ''));
+        return $createdAt !== '' && function_exists('urlWithin3Days') && urlWithin3Days($createdAt);
+    }
+}
+
+if (!function_exists('customerTimelinePreviewRenderFollowUpContext')) {
+    /**
+     * The follow-up round, calendar day and note an entry was saved with, as the old log
+     * list printed them under the content. Read-only here: the scheduler that moves the
+     * date stays where it already lives.
+     */
+    function customerTimelinePreviewRenderFollowUpContext($row)
+    {
+        $items = array();
+        $nextFollowUpDate = trim((string) (isset($row['next_follow_up_date']) ? $row['next_follow_up_date'] : ''));
+        if ($nextFollowUpDate !== '') {
+            $items[] = 'Next follow-up: ' . $nextFollowUpDate;
+        }
+        $followUpTimes = trim((string) (isset($row['follow_up_times']) ? $row['follow_up_times'] : ''));
+        if ($followUpTimes !== '') {
+            $items[] = 'Round: ' . $followUpTimes;
+        }
+        $followUpDay = trim((string) (isset($row['follow_up_day']) ? $row['follow_up_day'] : ''));
+        if ($followUpDay !== '') {
+            $items[] = 'Follow-up day: ' . $followUpDay;
+        }
+        if (empty($items)) {
+            return '';
+        }
+
+        return '<div class="ct-event-meta">' . customerTimelinePreviewEscape(implode(' · ', $items)) . '</div>';
+    }
+}
+
+if (!function_exists('customerTimelinePreviewRenderHistoryList')) {
+    /**
+     * The round changes an entry has been through, printed from follow_up_history.
+     *
+     * The old list kept these updates alive with the entry. The timeline reuses the row
+     * instead of creating a second note for the same round, so without this block a
+     * rescheduled round would silently lose the record of when and by whom it moved.
+     */
+    function customerTimelinePreviewRenderHistoryList($connect, $row)
+    {
+        $history = customerTimelinePreviewDecodeHistory(isset($row['follow_up_history']) ? $row['follow_up_history'] : '');
+        if (empty($history)) {
+            return '';
+        }
+
+        $items = '';
+        foreach ($history as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $by = trim((string) (isset($entry['by']) ? $entry['by'] : ''));
+            if ($by !== '' && ctype_digit($by) && function_exists('customerFollowUpGetUserDisplayName')) {
+                $by = customerFollowUpGetUserDisplayName($connect, (int) $by);
+            }
+            $items .= '<li><div class="ct-revision-meta">' . customerTimelinePreviewEscape(trim((string) (isset($entry['time']) ? $entry['time'] : 'Time unavailable')))
+                . ' · ' . customerTimelinePreviewEscape(trim((string) (isset($entry['action']) ? $entry['action'] : 'Updated')))
+                . ($by !== '' ? ' · ' . customerTimelinePreviewEscape($by) : '') . '</div>';
+            foreach ((isset($entry['changes']) && is_array($entry['changes'])) ? $entry['changes'] : array() as $change) {
+                if (!is_array($change)) {
+                    continue;
+                }
+                $field = trim((string) (isset($change['field']) ? $change['field'] : 'Update'));
+                $from = trim((string) (isset($change['from']) ? $change['from'] : ''));
+                $to = trim((string) (isset($change['to']) ? $change['to'] : ''));
+                $items .= '<div class="ct-revision-change"><strong>' . customerTimelinePreviewEscape($field) . ':</strong> '
+                    . customerTimelinePreviewEscape($from !== '' ? $from : 'Not set') . ' <span aria-hidden="true">→</span> '
+                    . customerTimelinePreviewEscape($to !== '' ? $to : 'Not set') . '</div>';
+            }
+            $items .= '</li>';
+        }
+        if ($items === '') {
+            return '';
+        }
+
+        $count = count($history);
+        return '<details class="ct-revisions"><summary>Updates that reused this entry (' . (int) $count . ')</summary><ol class="ct-revision-list">' . $items . '</ol></details>';
+    }
+}
+
+if (!function_exists('customerTimelinePreviewBuildAttachmentArchive')) {
+    /**
+     * What the edit form needs to show a saved file: its stored name and the URL the
+     * preview links already use. Keeping both means an edit can keep or drop a file
+     * without re-deriving the web path.
+     */
+    function customerTimelinePreviewBuildAttachmentArchive($attachments)
+    {
+        if (!is_array($attachments) || empty($attachments) || !function_exists('urlBuildUserRecordLogAttachmentUrl')) {
+            return array();
+        }
+        $uploadWebDir = function_exists('urlGetUserRecordLogUploadWebDir') ? urlGetUserRecordLogUploadWebDir() : '';
+        $archive = array();
+        foreach ($attachments as $attachment) {
+            $archive[] = array(
+                'name' => (string) $attachment,
+                'url' => (string) urlBuildUserRecordLogAttachmentUrl($attachment, $uploadWebDir),
+            );
+        }
+        return $archive;
+    }
+}
+
+if (!function_exists('customerTimelinePreviewRenderRecordToolbar')) {
+    function customerTimelinePreviewRenderRecordToolbar($row, $archive = array())
+    {
+        $recordId = (int) (isset($row['id']) ? $row['id'] : 0);
+        if ($recordId <= 0) {
+            return '';
+        }
+
+        // The tools belong to the entry, so each one carries what the edit form needs to
+        // load: the content, the follow-up it was saved with, and the files already on it.
+        $payload = array(
+            'id' => $recordId,
+            'content' => isset($row['content']) ? (string) $row['content'] : '',
+            'message_shortcut_id' => (int) (isset($row['message_shortcut_id']) ? $row['message_shortcut_id'] : 0),
+            'next_follow_up_date' => isset($row['next_follow_up_date']) ? (string) $row['next_follow_up_date'] : '',
+            'follow_up_times' => isset($row['follow_up_times']) ? (string) $row['follow_up_times'] : '',
+            'follow_up_day' => isset($row['follow_up_day']) ? (string) $row['follow_up_day'] : '',
+            'follow_up_id' => (int) (isset($row['follow_up_id']) ? $row['follow_up_id'] : 0),
+            'attachments' => array_values((array) (isset($archive['attachments']) ? $archive['attachments'] : array())),
+            'attachment_links' => (array) (isset($archive['attachment_links']) ? $archive['attachment_links'] : array()),
+        );
+        $payloadJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+
+        $buttons = '';
+        // Editing stops three days after the entry was created, exactly as it did in the
+        // old list. The save handler enforces the same rule; this only avoids offering a
+        // button the server would refuse.
+        if (customerTimelinePreviewCanEditRecord($row)) {
+            $buttons .= '<button type="button" class="btn btn-rounded btn-warning ct-record-btn" data-ct-record-edit="' . $recordId . '"'
+                . ' data-ct-record-payload="' . customerTimelinePreviewEscape($payloadJson) . '">Edit record</button>';
+        }
+        $buttons .= '<button type="button" class="btn btn-rounded btn-danger ct-record-btn" data-ct-record-delete="' . $recordId . '"'
+            . ' data-ct-record-label="' . customerTimelinePreviewEscape(function_exists('urlGetUserRecordLogContentPlainText') ? mb_substr(urlGetUserRecordLogContentPlainText(isset($row['content']) ? $row['content'] : ''), 0, 60, 'UTF-8') : '') . '">Delete</button>';
+
+        return '<div class="ct-record-tools"><span class="ct-record-tools-label">Entry tools</span>' . $buttons . '</div>';
+    }
+}
+
+if (!function_exists('customerTimelinePreviewRenderRecordForm')) {
+    /**
+     * Add / edit one entry, in the timeline itself.
+     *
+     * This replaces the old "Add / Edit User Log" form. It posts through fetch instead of a
+     * normal submit so the page stays where the reader left it, and the server answers with
+     * both fragments, the same way the approval forms already do.
+     */
+    function customerTimelinePreviewRenderRecordForm($connect, $platform, $customerId, $csrf, $canManage)
+    {
+        if (!$canManage) {
+            return '';
+        }
+
+        $platform = strtolower(trim((string) $platform));
+        $customerColumn = customerTimelinePreviewGetCustomerColumn($platform);
+        if ($customerColumn === '') {
+            return '';
+        }
+
+        $context = array(
+            'customer_id' => (int) $customerId,
+            'customer_column' => $customerColumn,
+        );
+        $caseOptions = function_exists('urlGetUserRecordLogFollowUpCaseOptions')
+            ? urlGetUserRecordLogFollowUpCaseOptions($connect, $context)
+            : array();
+        $currentRoundNo = function_exists('urlGetUserRecordLogCurrentFollowUpRound')
+            ? (int) urlGetUserRecordLogCurrentFollowUpRound($connect, $context)
+            : 0;
+
+        // Same source the old form used for its autocomplete; the choices are baked into the
+        // snippet so the search does not need the old module's script to be loaded.
+        $shortcutJson = '[]';
+        if (defined('MESSAGE_SHORTCUTS') && $connect instanceof mysqli && function_exists('urlGetUserRecordLogMessageShortcutOptions')) {
+            $shortcutOptions = array();
+            foreach (urlGetUserRecordLogMessageShortcutOptions($connect) as $shortcutOption) {
+                $shortcutOptions[] = array(
+                    'id' => (int) (isset($shortcutOption['id']) ? $shortcutOption['id'] : 0),
+                    'label' => (string) (isset($shortcutOption['label']) ? $shortcutOption['label'] : ''),
+                    'message_html' => (string) (isset($shortcutOption['message_html']) ? $shortcutOption['message_html'] : ''),
+                );
+            }
+            $shortcutJson = json_encode($shortcutOptions, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP);
+        }
+
+        $html = '<details class="ct-record-form" data-ct-record-form data-ct-shortcuts="' . customerTimelinePreviewEscape($shortcutJson) . '">';
+        $html .= '<summary><span data-ct-record-form-title>Add a record</span></summary>';
+        $html .= '<form method="post" action="" enctype="multipart/form-data" data-ct-record-fields autocomplete="off">';
+        $html .= '<input type="hidden" name="customer_timeline_action" value="save_entry">';
+        $html .= '<input type="hidden" name="record_id" value="0" data-ct-record-id>';
+        $html .= '<input type="hidden" name="customer_follow_up_csrf" value="' . $csrf . '">';
+        $html .= '<input type="hidden" name="existing_attachments" value="[]" data-ct-record-existing>';
+        $html .= '<input type="hidden" name="message_shortcut_id" value="" data-ct-record-shortcut-id>';
+
+        $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-content">Content</label>';
+        $html .= '<div class="ct-record-editor-tools"><button type="button" class="ct-editor-btn" data-ct-record-tool="bold" title="Bold"><strong>B</strong></button>'
+            . '<button type="button" class="ct-editor-btn" data-ct-record-tool="italic" title="Italic"><em>I</em></button>'
+            . '<button type="button" class="ct-editor-btn" data-ct-record-tool="underline" title="Underline"><u>U</u></button>'
+            . '<button type="button" class="ct-editor-btn" data-ct-record-tool="insertUnorderedList" title="Bullet list">• List</button>'
+            . '<button type="button" class="ct-editor-btn" data-ct-record-tool="insertOrderedList" title="Numbered list">1. List</button>'
+            . '<button type="button" class="ct-editor-btn" data-ct-record-tool="removeFormat" title="Clear formatting">Clear</button></div>';
+        $html .= '<div class="ct-record-editor" id="ct-record-content" data-ct-record-editor contenteditable="true" role="textbox" aria-multiline="true"></div>';
+        $html .= '<textarea class="ct-record-content-hidden" data-ct-record-content name="content" hidden></textarea>';
+        $html .= '<div class="ct-record-note">Paragraphs, bold text, emoji and bullet or numbered lists.</div></div>';
+
+        $shortcutList = '';
+        if ($shortcutJson !== '[]') {
+            $shortcutList .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-shortcut-search">Message shortcut</label>';
+            $shortcutList .= '<input type="text" class="ct-record-input" id="ct-record-shortcut-search" data-ct-record-shortcut-search placeholder="Type to search a shortcut" autocomplete="off">';
+            $shortcutList .= '<div class="ct-record-note">Picking one replaces the content with that saved message.</div></div>';
+        }
+        $html .= $shortcutList;
+
+        $html .= '<div class="ct-record-row">';
+        $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-next-date">Next follow-up date</label>';
+        $html .= '<input type="date" class="ct-record-input" id="ct-record-next-date" name="next_follow_up_date" data-ct-record-next-date></div>';
+        $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-round">Follow-up round</label>';
+        $html .= '<input type="number" min="1" step="1" class="ct-record-input" id="ct-record-round" name="follow_up_times" value="' . ($currentRoundNo > 0 ? (int) $currentRoundNo : '') . '" data-ct-record-round data-current-round="' . (int) $currentRoundNo . '">';
+        $html .= '<div class="ct-record-note">The round on this customer\'s case. Lowering it moves the follow-up backwards and notifies the admins.</div></div>';
+        $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-day">Follow-up day</label>';
+        $html .= '<input type="text" class="ct-record-input" id="ct-record-day" name="follow_up_day" data-ct-record-day></div>';
+        $html .= '</div>';
+
+        if (!empty($caseOptions)) {
+            $optionsHtml = '<option value="0">Auto (use the open case, or start a new one)</option>';
+            foreach ($caseOptions as $caseOption) {
+                $optionsHtml .= '<option value="' . (int) $caseOption['id'] . '">' . customerTimelinePreviewEscape($caseOption['label']) . '</option>';
+            }
+            $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-case">Follow-up case</label>';
+            $html .= '<select class="ct-record-input" id="ct-record-case" name="follow_up_id" data-ct-record-case>' . $optionsHtml . '</select>';
+            $html .= '<div class="ct-record-note">A next follow-up date set here also appears in the Follow Up List.</div></div>';
+        }
+
+        $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-attachment">Attachments</label>';
+        $html .= '<input type="file" class="ct-record-input" id="ct-record-attachment" name="attachment[]" accept=".png,.jpg,.jpeg,.webp,.pdf,application/pdf" multiple data-ct-record-files>';
+        $html .= '<div class="ct-record-existing" data-ct-record-existing-links hidden></div>';
+        $html .= '<div class="ct-record-note">Images or PDF, up to 10MB each. An edit keeps the files already on the entry unless you remove them.</div></div>';
+
+        $html .= '<div class="ct-record-actions"><button type="submit" class="btn btn-sm btn-primary">Save record</button>';
+        $html .= '<button type="button" class="btn btn-sm btn-outline-secondary" data-ct-record-cancel>Cancel</button>';
+        $html .= '<span class="ct-record-status" data-ct-record-status role="status" aria-live="polite" hidden></span></div>';
+        $html .= '</form></details>';
+
+        return $html;
+    }
+}
+
+if (!function_exists('customerTimelinePreviewRenderSummaryCard')) {
+    /**
+     * The customer Summary, lifted out of the old log module and pinned above the timeline.
+     *
+     * The summary is one row per customer (customer_record_summary) and is not owned by any
+     * log entry, so it is shown on its own card rather than folded into a record. Reading
+     * keeps the old fallbacks, so a customer whose text only ever existed on an old log row
+     * still shows it. Editing keeps the old permission (the customer page edit right) and is
+     * read-only for everybody except the people the hidden module made read-only.
+     */
+    function customerTimelinePreviewRenderSummaryCard($connect, $platform, $customerId, $csrf, $canManage)
+    {
+        $customerColumn = customerTimelinePreviewGetCustomerColumn($platform);
+        if (!($connect instanceof mysqli) || $customerId <= 0 || $customerColumn === '') {
+            return '';
+        }
+
+        $tableName = defined('USER_RECORD_LOG') ? (string) USER_RECORD_LOG : 'user_record_log';
+        $context = array('customer_id' => (int) $customerId, 'customer_column' => $customerColumn);
+        $summary = function_exists('urlGetCustomerSummary')
+            ? trim((string) urlGetCustomerSummary($connect, $tableName, $context))
+            : '';
+        $summaryPlain = function_exists('urlGetUserRecordLogContentPlainText')
+            ? trim((string) urlGetUserRecordLogContentPlainText($summary))
+            : trim(strip_tags($summary));
+
+        $summaryId = 'ct-summary-' . $customerColumn . '-' . (int) $customerId;
+        $html = '<div class="ct-summary" data-ct-summary id="' . customerTimelinePreviewEscape($summaryId) . '" data-ct-csrf="' . $csrf . '" aria-labelledby="' . customerTimelinePreviewEscape($summaryId) . '-title">';
+        $html .= '<div class="ct-summary-head"><div class="ct-summary-title" id="' . customerTimelinePreviewEscape($summaryId) . '-title">Summary</div>';
+        if ($canManage) {
+            $html .= '<button type="button" class="btn btn-sm btn-rounded btn-outline-primary" data-ct-summary-edit>Edit Summary</button>';
+        }
+        $html .= '</div>';
+        $html .= '<div class="ct-summary-body" data-ct-summary-view>';
+        if ($summaryPlain !== '') {
+            $html .= function_exists('urlRenderUserRecordLogContentHtml')
+                ? urlRenderUserRecordLogContentHtml($summary)
+                : nl2br(customerTimelinePreviewEscape($summary));
+        } else {
+            $html .= '<span class="ct-summary-empty">No summary yet.</span>';
+        }
+        $html .= '</div>';
+
+        if ($canManage) {
+            $html .= '<div class="ct-summary-edit" data-ct-summary-editor hidden>';
+            $html .= '<div class="ct-record-editor-tools"><button type="button" class="ct-editor-btn" data-ct-summary-tool="bold"><strong>B</strong></button>'
+                . '<button type="button" class="ct-editor-btn" data-ct-summary-tool="italic"><em>I</em></button>'
+                . '<button type="button" class="ct-editor-btn" data-ct-summary-tool="underline"><u>U</u></button>'
+                . '<button type="button" class="ct-editor-btn" data-ct-summary-tool="insertUnorderedList">• List</button>'
+                . '<button type="button" class="ct-editor-btn" data-ct-summary-tool="insertOrderedList">1. List</button>'
+                . '<button type="button" class="ct-editor-btn" data-ct-summary-tool="removeFormat">Clear</button></div>';
+            $html .= '<div class="ct-record-editor" data-ct-summary-editor contenteditable="true" role="textbox" aria-multiline="true">'
+                . (function_exists('urlRenderUserRecordLogContentHtml') ? urlRenderUserRecordLogContentHtml($summary) : '') . '</div>';
+            $html .= '<div class="ct-summary-actions"><button type="button" class="btn btn-sm btn-primary" data-ct-summary-save>Save Summary</button>'
+                . '<button type="button" class="btn btn-sm btn-outline-secondary" data-ct-summary-cancel>Cancel</button>'
+                . '<span class="ct-record-status" data-ct-summary-status role="status" aria-live="polite" hidden></span></div>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+
+        return $html;
+    }
+}
+
+if (!function_exists('customerTimelinePreviewUploadEntryFiles')) {
+    /**
+     * Mirrors the old save's upload rules: png/jpg/jpeg/webp/pdf, 10MB, real MIME checked.
+     * Returns the stored file names, or a message when one of them is refused.
+     */
+    function customerTimelinePreviewUploadEntryFiles($uploadDir)
+    {
+        if (empty($_FILES['attachment']) || !is_array($_FILES['attachment'])) {
+            return array('files' => array(), 'error' => '');
+        }
+
+        $field = $_FILES['attachment'];
+        $allowed = array('png', 'jpg', 'jpeg', 'webp', 'pdf');
+        $mimeByExt = array(
+            'png' => array('image/png'),
+            'jpg' => array('image/jpeg'),
+            'jpeg' => array('image/jpeg'),
+            'webp' => array('image/webp'),
+            'pdf' => array('application/pdf', 'application/x-pdf', 'application/octet-stream'),
+        );
+        $maxFileSize = 10 * 1024 * 1024;
+        $entries = array();
+
+        if (isset($field['name']) && is_array($field['name'])) {
+            foreach ($field['name'] as $index => $name) {
+                $entries[] = array(
+                    'name' => (string) $name,
+                    'tmp_name' => isset($field['tmp_name'][$index]) ? (string) $field['tmp_name'][$index] : '',
+                    'size' => isset($field['size'][$index]) ? (int) $field['size'][$index] : 0,
+                    'error' => isset($field['error'][$index]) ? (int) $field['error'][$index] : UPLOAD_ERR_NO_FILE,
+                );
+            }
+        } else {
+            $entries[] = array(
+                'name' => isset($field['name']) ? (string) $field['name'] : '',
+                'tmp_name' => isset($field['tmp_name']) ? (string) $field['tmp_name'] : '',
+                'size' => isset($field['size']) ? (int) $field['size'] : 0,
+                'error' => isset($field['error']) ? (int) $field['error'] : UPLOAD_ERR_NO_FILE,
+            );
+        }
+
+        $stored = array();
+        foreach ($entries as $entry) {
+            if ((int) $entry['error'] === UPLOAD_ERR_NO_FILE) {
+                continue;
+            }
+            if ((int) $entry['error'] !== UPLOAD_ERR_OK) {
+                return array('files' => $stored, 'error' => 'The attachment could not be uploaded.');
+            }
+
+            $ext = strtolower((string) pathinfo($entry['name'], PATHINFO_EXTENSION));
+            if (!in_array($ext, $allowed, true)) {
+                return array('files' => $stored, 'error' => 'Attachments must be png, jpg, jpeg, webp or pdf.');
+            }
+            if ((int) $entry['size'] <= 0 || (int) $entry['size'] > $maxFileSize) {
+                return array('files' => $stored, 'error' => 'Attachment size is invalid or over 10MB.');
+            }
+            if (function_exists('finfo_open')) {
+                $finfo = finfo_open(FILEINFO_MIME_TYPE);
+                $detected = $finfo ? (string) finfo_file($finfo, $entry['tmp_name']) : '';
+                if ($finfo) {
+                    finfo_close($finfo);
+                }
+                if ($detected !== '' && !empty($mimeByExt[$ext]) && !in_array($detected, $mimeByExt[$ext], true)) {
+                    return array('files' => $stored, 'error' => 'The attachment type does not match its file extension.');
+                }
+            }
+
+            $newName = 'record_' . date('Ymd_His') . '_' . (defined('USER_ID') ? USER_ID : 0) . '_' . mt_rand(1000, 9999) . '.' . $ext;
+            if (!move_uploaded_file($entry['tmp_name'], rtrim($uploadDir, '\\/') . DIRECTORY_SEPARATOR . $newName)) {
+                return array('files' => $stored, 'error' => 'The attachment could not be saved.');
+            }
+            $stored[] = $newName;
+        }
+
+        return array('files' => $stored, 'error' => '');
+    }
+}
+
+if (!function_exists('customerTimelinePreviewSaveRecord')) {
+    /**
+     * Add or edit one log entry from the timeline form.
+     *
+     * Writes the same columns the old form wrote, through the same follow-up sync, so an
+     * entry created here is indistinguishable from one created in the module that used to
+     * live above the timeline. An edit is only accepted inside the three-day window, and
+     * only for an entry that belongs to the customer on screen.
+     */
+    function customerTimelinePreviewSaveRecord($connect, $platform, $customerId, $canManageRecords, &$ok, &$message)
+    {
+        $ok = false;
+        if (!customerTimelinePreviewCanManageRecords($connect, $canManageRecords)) {
+            $message = 'You do not have permission to change customer records.';
+            return false;
+        }
+
+        $customerColumn = customerTimelinePreviewGetCustomerColumn($platform);
+        $tableName = defined('USER_RECORD_LOG') ? (string) USER_RECORD_LOG : 'user_record_log';
+        $safeTable = preg_replace('/[^A-Za-z0-9_]/', '', $tableName);
+        if (!($connect instanceof mysqli) || $customerColumn === '' || $safeTable === '' || (int) $customerId <= 0) {
+            $message = 'This record cannot be saved here.';
+            return false;
+        }
+
+        $recordId = isset($_POST['record_id']) ? (int) $_POST['record_id'] : 0;
+        $content = function_exists('urlNormalizeSubmittedUserRecordLogContent')
+            ? urlNormalizeSubmittedUserRecordLogContent((string) (isset($_POST['content']) ? $_POST['content'] : ''))
+            : trim((string) (isset($_POST['content']) ? $_POST['content'] : ''));
+        $contentPlain = function_exists('urlGetUserRecordLogContentPlainText')
+            ? urlGetUserRecordLogContentPlainText($content)
+            : trim(strip_tags($content));
+        if ($contentPlain === '') {
+            $message = 'Content is required.';
+            return false;
+        }
+
+        $nextFollowUpDate = trim((string) (isset($_POST['next_follow_up_date']) ? $_POST['next_follow_up_date'] : ''));
+        if ($nextFollowUpDate !== '') {
+            $nextFollowUpDate = function_exists('urlNormalizeUserRecordLogDateValue')
+                ? urlNormalizeUserRecordLogDateValue($nextFollowUpDate)
+                : $nextFollowUpDate;
+            if ($nextFollowUpDate === '') {
+                $message = 'Next Follow-Up Date is invalid.';
+                return false;
+            }
+        }
+        $followUpTimes = trim((string) (isset($_POST['follow_up_times']) ? $_POST['follow_up_times'] : ''));
+        $followUpDay = trim((string) (isset($_POST['follow_up_day']) ? $_POST['follow_up_day'] : ''));
+        $messageShortcutId = isset($_POST['message_shortcut_id']) ? (int) $_POST['message_shortcut_id'] : 0;
+        $submittedFollowUpId = isset($_POST['follow_up_id']) ? (int) $_POST['follow_up_id'] : 0;
+        $existingAttachments = array();
+        if (isset($_POST['existing_attachments'])) {
+            $decoded = json_decode((string) $_POST['existing_attachments'], true);
+            if (is_array($decoded)) {
+                $existingAttachments = function_exists('urlNormalizeUserRecordLogAttachmentList')
+                    ? urlNormalizeUserRecordLogAttachmentList($decoded)
+                    : array_filter($decoded);
+            }
+        }
+
+        $uploadMeta = function_exists('urlEnsureUserRecordLogUploadDirectory') ? urlEnsureUserRecordLogUploadDirectory() : array('upload_dir' => '');
+        $upload = customerTimelinePreviewUploadEntryFiles(isset($uploadMeta['upload_dir']) ? $uploadMeta['upload_dir'] : '');
+        if (!empty($upload['error'])) {
+            $message = $upload['error'];
+            return false;
+        }
+        $attachments = array_merge($existingAttachments, isset($upload['files']) ? $upload['files'] : array());
+        if (function_exists('urlNormalizeUserRecordLogAttachmentList')) {
+            $attachments = urlNormalizeUserRecordLogAttachmentList($attachments);
+        }
+        $attachmentValue = function_exists('urlEncodeUserRecordLogAttachmentColumnValue')
+            ? urlEncodeUserRecordLogAttachmentColumnValue($attachments)
+            : json_encode($attachments);
+        $attachmentSequenceValue = function_exists('urlEncodeUserRecordLogAttachmentList')
+            ? urlEncodeUserRecordLogAttachmentList($attachments)
+            : json_encode($attachments);
+
+        $context = array(
+            'customer_id' => (int) $customerId,
+            'customer_column' => $customerColumn,
+            'customer_only' => true,
+        );
+        $hasColumn = function ($column) use ($connect, $tableName) {
+            return function_exists('urlUserRecordLogColumnExists') && urlUserRecordLogColumnExists($connect, $tableName, $column);
+        };
+
+        if ($recordId > 0) {
+            $currentRst = mysqli_query($connect, "SELECT * FROM `" . $safeTable . "` WHERE `id`=" . $recordId . " AND `status`='A' LIMIT 1");
+            $currentRow = $currentRst && mysqli_num_rows($currentRst) > 0 ? mysqli_fetch_assoc($currentRst) : array();
+            if (empty($currentRow) || (int) (isset($currentRow[$customerColumn]) ? $currentRow[$customerColumn] : 0) !== (int) $customerId) {
+                $message = 'This record does not belong to the displayed customer.';
+                return false;
+            }
+            if (!customerTimelinePreviewCanEditRecord($currentRow)) {
+                $message = 'This record can no longer be edited (more than 3 days).';
+                return false;
+            }
+
+            $oldSummary = isset($currentRow['summary']) ? trim((string) $currentRow['summary']) : '';
+            $summaryToWrite = $oldSummary;
+            $set = array(
+                "`content`='" . urlEsc($connect, $content) . "'",
+                "`attachment`='" . urlEsc($connect, $attachmentValue) . "'",
+            );
+            if ($hasColumn('attachment_sequence')) {
+                $set[] = "`attachment_sequence`='" . urlEsc($connect, $attachmentSequenceValue) . "'";
+            }
+            if ($hasColumn('message_shortcut_id')) {
+                $set[] = "`message_shortcut_id`=" . ($messageShortcutId > 0 ? $messageShortcutId : 'NULL');
+            }
+            if ($hasColumn('follow_up_day')) {
+                $set[] = "`follow_up_day`=" . ($followUpDay !== '' ? "'" . urlEsc($connect, $followUpDay) . "'" : 'NULL');
+            }
+
+            $sync = array();
+            if ($nextFollowUpDate !== '' && function_exists('urlSyncUserRecordLogFollowUp')) {
+                $sync = urlSyncUserRecordLogFollowUp($connect, $context, array(
+                    'next_follow_up_date' => $nextFollowUpDate,
+                    'follow_up_round' => $followUpTimes,
+                    'message_shortcut_id' => $messageShortcutId,
+                    'follow_up_id' => $submittedFollowUpId > 0
+                        ? $submittedFollowUpId
+                        : (int) (isset($currentRow['follow_up_id']) ? $currentRow['follow_up_id'] : 0),
+                ));
+                if (trim((string) (isset($sync['message']) ? $sync['message'] : '')) !== '') {
+                    $message = (string) $sync['message'];
+                    return false;
+                }
+            }
+            if (!empty($sync['follow_up_id']) && $hasColumn('follow_up_id')) {
+                $set[] = "`follow_up_id`=" . (int) $sync['follow_up_id'];
+                if (!empty($sync['round_id']) && $hasColumn('follow_up_round_id')) {
+                    $set[] = "`follow_up_round_id`=" . (int) $sync['round_id'];
+                }
+            }
+            if ($hasColumn('next_follow_up_date')) {
+                $set[] = "`next_follow_up_date`=" . ($nextFollowUpDate !== '' ? "'" . urlEsc($connect, $nextFollowUpDate) . "'" : 'NULL');
+            }
+            if ($hasColumn('follow_up_times')) {
+                $set[] = "`follow_up_times`=" . ($followUpTimes !== '' ? "'" . urlEsc($connect, $followUpTimes) . "'" : 'NULL');
+            }
+            $set[] = "`updated_by`='" . urlEsc($connect, defined('USER_ID') ? USER_ID : '') . "'";
+            $set[] = "`updated_at`=NOW()";
+
+            if (!mysqli_query($connect, "UPDATE `" . $safeTable . "` SET " . implode(', ', $set) . " WHERE `id`=" . $recordId)) {
+                $message = 'This record could not be saved.';
+                return false;
+            }
+
+            // Keep the entry's own audit trail, which the timeline already renders as
+            // "Record updates": an edit made here must not look like it never happened.
+            if ($hasColumn('source_history') && function_exists('urlGetUserName')) {
+                $history = customerTimelinePreviewDecodeHistory(isset($currentRow['source_history']) ? $currentRow['source_history'] : '');
+                $changes = array();
+                $oldContent = isset($currentRow['content']) ? (string) $currentRow['content'] : '';
+                if ($oldContent !== $content) {
+                    $oldText = function_exists('urlGetUserRecordLogContentPlainText') ? urlGetUserRecordLogContentPlainText($oldContent) : strip_tags($oldContent);
+                    $newText = function_exists('urlGetUserRecordLogContentPlainText') ? urlGetUserRecordLogContentPlainText($content) : strip_tags($content);
+                    $changes[] = array('field' => 'Content', 'from' => $oldText, 'to' => $newText);
+                }
+                $oldAttachments = function_exists('urlDecodeUserRecordLogAttachmentList')
+                    ? urlDecodeUserRecordLogAttachmentList(isset($currentRow['attachment']) ? $currentRow['attachment'] : '')
+                    : array();
+                if ($oldAttachments !== $attachments) {
+                    $changes[] = array(
+                        'field' => 'Attachments',
+                        'from' => implode(', ', $oldAttachments),
+                        'to' => implode(', ', $attachments),
+                    );
+                }
+                if (!empty($changes)) {
+                    $history[] = array(
+                        'time' => date('Y-m-d H:i:s'),
+                        'by' => (string) (defined('USER_ID') ? USER_ID : ''),
+                        'changes' => $changes,
+                    );
+                }
+                mysqli_query($connect, "UPDATE `" . $safeTable . "` SET `source_history`='" . urlEsc($connect, json_encode($history)) . "' WHERE `id`=" . $recordId);
+            }
+
+            if (function_exists('audit_log')) {
+                audit_log(array(
+                    'log_act' => 'Edit',
+                    'cdate' => isset($GLOBALS['cdate']) ? $GLOBALS['cdate'] : date('Y-m-d'),
+                    'ctime' => isset($GLOBALS['ctime']) ? $GLOBALS['ctime'] : date('H:i:s'),
+                    'uid' => defined('USER_ID') ? USER_ID : 0,
+                    'cby' => defined('USER_ID') ? USER_ID : 0,
+                    'query_rec' => 'UPDATE `' . $safeTable . "` WHERE `id`=" . $recordId,
+                    'query_table' => $tableName,
+                    'oldval' => isset($currentRow['content']) ? (string) $currentRow['content'] : '',
+                    'changes' => $content,
+                    'newval' => '',
+                    'act_msg' => (defined('USER_NAME') ? USER_NAME : 'User') . ' edited Customer Activity entry #' . $recordId . ' [' . $customerColumn . ' : ' . (int) $customerId . ']',
+                    'page' => 'Customer Activity Timeline',
+                    'connect' => $connect,
+                ));
+            }
+
+            $ok = true;
+            $message = 'Record updated.';
+            return true;
+        }
+
+        $insertColumns = array('`content`', '`attachment`', '`status`', '`created_by`', '`created_at`', '`updated_by`', '`updated_at`', '`' . $customerColumn . '`');
+        $insertValues = array(
+            "'" . urlEsc($connect, $content) . "'",
+            "'" . urlEsc($connect, $attachmentValue) . "'",
+            "'A'",
+            "'" . urlEsc($connect, defined('USER_ID') ? USER_ID : '') . "'",
+            'NOW()',
+            "'" . urlEsc($connect, defined('USER_ID') ? USER_ID : '') . "'",
+            'NOW()',
+            (int) $customerId,
+        );
+        if ($hasColumn('attachment_sequence')) {
+            $insertColumns[] = '`attachment_sequence`';
+            $insertValues[] = "'" . urlEsc($connect, $attachmentSequenceValue) . "'";
+        }
+        if ($hasColumn('message_shortcut_id')) {
+            $insertColumns[] = '`message_shortcut_id`';
+            $insertValues[] = $messageShortcutId > 0 ? (string) $messageShortcutId : 'NULL';
+        }
+        if ($hasColumn('next_follow_up_date')) {
+            $insertColumns[] = '`next_follow_up_date`';
+            $insertValues[] = $nextFollowUpDate !== '' ? "'" . urlEsc($connect, $nextFollowUpDate) . "'" : 'NULL';
+        }
+        if ($hasColumn('follow_up_times')) {
+            $insertColumns[] = '`follow_up_times`';
+            $insertValues[] = $followUpTimes !== '' ? "'" . urlEsc($connect, $followUpTimes) . "'" : 'NULL';
+        }
+        if ($hasColumn('follow_up_day')) {
+            $insertColumns[] = '`follow_up_day`';
+            $insertValues[] = $followUpDay !== '' ? "'" . urlEsc($connect, $followUpDay) . "'" : 'NULL';
+        }
+
+        $sync = array();
+        if ($nextFollowUpDate !== '' && function_exists('urlSyncUserRecordLogFollowUp')) {
+            $sync = urlSyncUserRecordLogFollowUp($connect, $context, array(
+                'next_follow_up_date' => $nextFollowUpDate,
+                'follow_up_round' => $followUpTimes,
+                'message_shortcut_id' => $messageShortcutId,
+                'follow_up_id' => $submittedFollowUpId,
+            ));
+            if (trim((string) (isset($sync['message']) ? $sync['message'] : '')) !== '') {
+                $message = (string) $sync['message'];
+                return false;
+            }
+            if (!empty($sync['follow_up_id']) && $hasColumn('follow_up_id')) {
+                $insertColumns[] = '`follow_up_id`';
+                $insertValues[] = (int) $sync['follow_up_id'];
+                if (!empty($sync['round_id']) && $hasColumn('follow_up_round_id')) {
+                    $insertColumns[] = '`follow_up_round_id`';
+                    $insertValues[] = (int) $sync['round_id'];
+                }
+            }
+        }
+
+        $sql = "INSERT INTO `" . $safeTable . "` (" . implode(', ', $insertColumns) . ") VALUES (" . implode(', ', $insertValues) . ")";
+        if (!mysqli_query($connect, $sql)) {
+            $message = 'This record could not be saved.';
+            return false;
+        }
+        $newId = (int) mysqli_insert_id($connect);
+
+        if (function_exists('audit_log')) {
+            audit_log(array(
+                'log_act' => 'Add',
+                'cdate' => isset($GLOBALS['cdate']) ? $GLOBALS['cdate'] : date('Y-m-d'),
+                'ctime' => isset($GLOBALS['ctime']) ? $GLOBALS['ctime'] : date('H:i:s'),
+                'uid' => defined('USER_ID') ? USER_ID : 0,
+                'cby' => defined('USER_ID') ? USER_ID : 0,
+                'query_rec' => $sql,
+                'query_table' => $tableName,
+                'oldval' => '',
+                'changes' => $content,
+                'newval' => '',
+                'act_msg' => (defined('USER_NAME') ? USER_NAME : 'User') . ' added Customer Activity entry #' . $newId . ' [' . $customerColumn . ' : ' . (int) $customerId . ']',
+                'page' => 'Customer Activity Timeline',
+                'connect' => $connect,
+            ));
+        }
+
+        $ok = true;
+        $message = 'Record added.';
+        return true;
+    }
+}
+
+if (!function_exists('customerTimelinePreviewDeleteRecord')) {
+    /**
+     * Delete one entry, but only when the delete is allowed to happen directly.
+     *
+     * The old module routed a delete through the approval queue whenever the user was not
+     * allowed to delete outright. That queue belongs to the module page and is not wired
+     * here, so this refuses and says why instead of quietly deleting something that was
+     * supposed to wait for a supervisor.
+     */
+    function customerTimelinePreviewDeleteRecord($connect, $platform, $customerId, $canManageRecords, &$ok, &$message)
+    {
+        $ok = false;
+        if (!customerTimelinePreviewCanManageRecords($connect, $canManageRecords)) {
+            $message = 'You do not have permission to delete customer records.';
+            return false;
+        }
+
+        $customerColumn = customerTimelinePreviewGetCustomerColumn($platform);
+        $tableName = defined('USER_RECORD_LOG') ? (string) USER_RECORD_LOG : 'user_record_log';
+        $safeTable = preg_replace('/[^A-Za-z0-9_]/', '', $tableName);
+        $recordId = isset($_POST['record_id']) ? (int) $_POST['record_id'] : 0;
+        if (!($connect instanceof mysqli) || $safeTable === '' || $recordId <= 0 || $customerColumn === '') {
+            $message = 'This record cannot be deleted here.';
+            return false;
+        }
+
+        $rst = mysqli_query($connect, "SELECT * FROM `" . $safeTable . "` WHERE `id`=" . $recordId . " AND `status`='A' LIMIT 1");
+        $row = $rst && mysqli_num_rows($rst) > 0 ? mysqli_fetch_assoc($rst) : array();
+        if (empty($row) || (int) (isset($row[$customerColumn]) ? $row[$customerColumn] : 0) !== (int) $customerId) {
+            $message = 'This record does not belong to the displayed customer.';
+            return false;
+        }
+
+        if (function_exists('orderDeleteApprovalRequestDelete')) {
+            $approvalResult = orderDeleteApprovalRequestDelete($connect, 'user_record_log', $recordId, 'User Record #' . $recordId, 'Customer Activity Timeline');
+            if (empty($approvalResult['direct_delete'])) {
+                $message = !empty($approvalResult['message'])
+                    ? (string) $approvalResult['message']
+                    : 'This delete needs supervisor approval. Open Users > User Record Log to send the request.';
+                return false;
+            }
+        }
+
+        if (!mysqli_query($connect, "UPDATE `" . $safeTable . "` SET `status`='D', `updated_by`='" . urlEsc($connect, defined('USER_ID') ? USER_ID : '') . "', `updated_at`=NOW() WHERE `id`=" . $recordId)) {
+            $message = 'This record could not be deleted.';
+            return false;
+        }
+
+        if (function_exists('audit_log')) {
+            audit_log(array(
+                'log_act' => 'Delete',
+                'cdate' => isset($GLOBALS['cdate']) ? $GLOBALS['cdate'] : date('Y-m-d'),
+                'ctime' => isset($GLOBALS['ctime']) ? $GLOBALS['ctime'] : date('H:i:s'),
+                'uid' => defined('USER_ID') ? USER_ID : 0,
+                'cby' => defined('USER_ID') ? USER_ID : 0,
+                'query_rec' => "UPDATE `" . $safeTable . "` SET `status`='D' WHERE `id`=" . $recordId,
+                'query_table' => $tableName,
+                'oldval' => isset($row['content']) ? (string) $row['content'] : '',
+                'changes' => '',
+                'newval' => '',
+                'act_msg' => (defined('USER_NAME') ? USER_NAME : 'User') . ' deleted Customer Activity entry #' . $recordId . ' [' . $customerColumn . ' : ' . (int) $customerId . ']',
+                'page' => 'Customer Activity Timeline',
+                'connect' => $connect,
+            ));
+        }
+
+        $ok = true;
+        $message = 'Record deleted.';
+        return true;
+    }
+}
+
+if (!function_exists('customerTimelinePreviewSaveSummary')) {
+    function customerTimelinePreviewSaveSummary($connect, $platform, $customerId, $canManageRecords, &$ok, &$message)
+    {
+        $ok = false;
+        if (!customerTimelinePreviewCanManageRecords($connect, $canManageRecords)) {
+            $message = 'You do not have permission to edit the summary.';
+            return false;
+        }
+
+        $customerColumn = customerTimelinePreviewGetCustomerColumn($platform);
+        $tableName = defined('USER_RECORD_LOG') ? (string) USER_RECORD_LOG : 'user_record_log';
+        if (!($connect instanceof mysqli) || $customerColumn === '' || (int) $customerId <= 0 || !function_exists('urlSaveCustomerSummary')) {
+            $message = 'The summary cannot be saved here.';
+            return false;
+        }
+
+        $context = array('customer_id' => (int) $customerId, 'customer_column' => $customerColumn);
+        $summary = function_exists('urlNormalizeSubmittedUserRecordLogContent')
+            ? urlNormalizeSubmittedUserRecordLogContent((string) (isset($_POST['summary']) ? $_POST['summary'] : ''))
+            : trim((string) (isset($_POST['summary']) ? $_POST['summary'] : ''));
+        if (function_exists('urlGetUserRecordLogContentPlainText') && urlGetUserRecordLogContentPlainText($summary) === '') {
+            $summary = '';
+        }
+
+        $saveResult = urlSaveCustomerSummary($connect, $tableName, $context, $summary);
+        if (empty($saveResult['ok']) && function_exists('urlSaveCustomerSummaryLegacy')) {
+            $saveResult['ok'] = urlSaveCustomerSummaryLegacy($connect, $tableName, $context, $summary, $saveResult);
+        }
+        if (empty($saveResult['ok'])) {
+            $message = 'The summary could not be saved.';
+            return false;
+        }
+
+        if (function_exists('audit_log')) {
+            audit_log(array(
+                'log_act' => 'Edit',
+                'cdate' => isset($GLOBALS['cdate']) ? $GLOBALS['cdate'] : date('Y-m-d'),
+                'ctime' => isset($GLOBALS['ctime']) ? $GLOBALS['ctime'] : date('H:i:s'),
+                'uid' => defined('USER_ID') ? USER_ID : 0,
+                'cby' => defined('USER_ID') ? USER_ID : 0,
+                'query_rec' => isset($saveResult['sql']) ? (string) $saveResult['sql'] : '',
+                'query_table' => function_exists('urlGetCustomerSummaryTableName') ? urlGetCustomerSummaryTableName() : 'customer_record_summary',
+                'oldval' => isset($saveResult['old']) ? (string) $saveResult['old'] : '',
+                'changes' => $summary,
+                'newval' => '',
+                'act_msg' => (defined('USER_NAME') ? USER_NAME : 'User') . ' edited Customer Summary [' . $customerColumn . ' : ' . (int) $customerId . ']',
+                'page' => 'Customer Activity Timeline',
+                'connect' => $connect,
+            ));
+        }
+
+        $ok = true;
+        $message = 'Summary saved.';
+        return true;
+    }
+}
+
+if (!function_exists('customerTimelineHandleEntryPost')) {
+    /**
+     * Entry point for the timeline's own POSTs: add/edit an entry, delete one, save the
+     * summary. Kept separate from the Follow-Up review handler so the two never have to
+     * guess which one a request was meant for.
+     */
+    function customerTimelineHandleEntryPost($connect, $platform, $customerId, $returnUrl, $canManageRecords)
+    {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !isset($_POST['customer_timeline_action'])) {
+            return false;
+        }
+
+        $action = trim((string) $_POST['customer_timeline_action']);
+        if (!in_array($action, array('save_entry', 'delete_entry', 'save_customer_summary'), true)) {
+            return false;
+        }
+
+        $isAjax = customerTimelinePreviewIsAjaxRequest();
+        $csrf = isset($_POST['customer_follow_up_csrf']) ? (string) $_POST['customer_follow_up_csrf'] : '';
+        $ok = false;
+        $message = '';
+        if (empty($_SESSION['customer_follow_up_csrf']) || !hash_equals((string) $_SESSION['customer_follow_up_csrf'], $csrf)) {
+            $message = 'Your session expired. Refresh the page and try again.';
+        } elseif ($action === 'save_entry') {
+            customerTimelinePreviewSaveRecord($connect, $platform, $customerId, $canManageRecords, $ok, $message);
+        } elseif ($action === 'delete_entry') {
+            customerTimelinePreviewDeleteRecord($connect, $platform, $customerId, $canManageRecords, $ok, $message);
+        } else {
+            customerTimelinePreviewSaveSummary($connect, $platform, $customerId, $canManageRecords, $ok, $message);
+        }
+
+        $type = $ok ? 'success' : 'danger';
+        if ($isAjax) {
+            $fragments = null;
+            if ($ok) {
+                // $canManageRecords has to come back in here. Without it the rebuilt
+                // fragment loses every control, so saving one entry would silently strip
+                // the form and the summary edit button from the page that just used them.
+                $fragments = customerTimelinePreviewBuildPageHtml($connect, $platform, $customerId, $canManageRecords);
+            }
+            // Same reason as the review handler: the page is already buffered by the time this
+            // runs, so the buffer has to go or the JSON arrives behind a whole HTML document.
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            if (!headers_sent()) {
+                header('Content-Type: application/json; charset=UTF-8');
+            }
+            echo json_encode(array(
+                'success' => $ok,
+                'type' => $type,
+                'message' => $message,
+                'timeline_html' => $fragments !== null && isset($fragments['timeline']) ? (string) $fragments['timeline'] : '',
+            ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+
+        $_SESSION['customer_timeline_flash'] = array('type' => $type, 'message' => $message);
+        $redirectUrl = $returnUrl . '#customer-activity-timeline';
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        if (!headers_sent()) {
+            header('Location: ' . $redirectUrl);
+        } else {
+            echo '<script>location.replace(' . json_encode($redirectUrl) . ');</script>';
+        }
+        exit;
+    }
+}
+
+
+if (!function_exists('customerTimelinePreviewRenderEntryScript')) {
+    /**
+     * Drives the three things the timeline now owns that used to live in the log module:
+     * the Summary editor, the add/edit form and the per-entry delete.
+     *
+     * Every write posts the same way the approval forms do and swaps in the rebuilt
+     * timeline, so the reader never gets bounced to the top of a customer page after
+     * adding one line to a log that can be hundreds of entries long.
+     */
+    function customerTimelinePreviewRenderEntryScript($canManageRecords)
+    {
+        if (!$canManageRecords) {
+            return '';
+        }
+
+        $js = <<<'JS'
+(function () {
+  "use strict";
+  if (window.__ctEntryBound) { return; }
+  window.__ctEntryBound = true;
+
+  function q(root, sel) { return root ? root.querySelector(sel) : null; }
+  function qa(root, sel) { return root ? Array.prototype.slice.call(root.querySelectorAll(sel)) : []; }
+  function esc(value) { var d = document.createElement("div"); d.textContent = String(value == null ? "" : value); return d.innerHTML; }
+
+  function timelineRoot() { return document.querySelector(".customer-timeline-preview"); }
+  function timelineSlot() { return document.querySelector("[data-customer-timeline-events]") || timelineRoot(); }
+
+  function flash(target, message, isError) {
+    if (!target) { return; }
+    target.hidden = false;
+    target.classList.toggle("is-danger", !!isError);
+    target.textContent = message;
+  }
+
+  function postToPage(form) {
+    var data = new FormData(form);
+    data.set("customer_timeline_ajax", "1");
+    return fetch(window.location.href, {
+      method: "POST",
+      body: data,
+      headers: { "X-Requested-With": "XMLHttpRequest", "Accept": "application/json" },
+      credentials: "same-origin"
+    }).then(function (response) {
+      return response.text().then(function (text) {
+        var payload = {};
+        if (text) {
+          try { payload = JSON.parse(text); }
+          catch (error) { throw new Error("Unexpected response from the server."); }
+        }
+        if (!response.ok && !payload.message) { throw new Error("This could not be saved right now."); }
+        return payload;
+      });
+    });
+  }
+
+  function replaceTimeline(html) {
+    var slot = timelineSlot();
+    if (!slot || !html) { return false; }
+    var anchor = slot.getBoundingClientRect().top;
+    slot.innerHTML = html;
+    var shift = slot.getBoundingClientRect().top - anchor;
+    if (Math.abs(shift) > 1) { window.scrollBy(0, shift); }
+    return true;
+  }
+
+  function execTool(editor, command) {
+    if (!editor) { return; }
+    editor.focus();
+    try { document.execCommand("styleWithCSS", false, false); } catch (error) {}
+    document.execCommand(command, false, null);
+  }
+
+  function syncEditor(editor, hidden) {
+    if (editor && hidden) { hidden.value = editor.innerHTML; }
+  }
+
+  // ---------- Summary ----------
+  document.addEventListener("click", function (event) {
+    var editBtn = event.target.closest("[data-ct-summary-edit]");
+    var cancelBtn = event.target.closest("[data-ct-summary-cancel]");
+    var saveBtn = event.target.closest("[data-ct-summary-save]");
+    var toolBtn = event.target.closest("[data-ct-summary-tool]");
+    if (!editBtn && !cancelBtn && !saveBtn && !toolBtn) { return; }
+
+    var card = event.target.closest("[data-ct-summary]");
+    if (!card) { return; }
+    var view = q(card, "[data-ct-summary-view]");
+    var editor = q(card, "[data-ct-summary-editor]");
+    var editorWrap = q(card, "[data-ct-summary-editor]");
+    var editWrap = q(card, ".ct-summary-edit");
+    var status = q(card, "[data-ct-summary-status]");
+
+    if (toolBtn) {
+      event.preventDefault();
+      execTool(q(editWrap, "[contenteditable]"), toolBtn.getAttribute("data-ct-summary-tool"));
+      return;
+    }
+    if (editBtn) {
+      event.preventDefault();
+      if (editWrap) { editWrap.hidden = false; }
+      if (editBtn) { editBtn.hidden = true; }
+      if (editor) { editor.focus(); }
+      return;
+    }
+    if (cancelBtn) {
+      event.preventDefault();
+      if (editWrap) { editWrap.hidden = true; }
+      var reopen = q(card, "[data-ct-summary-edit]");
+      if (reopen) { reopen.hidden = false; }
+      if (status) { status.hidden = true; }
+      return;
+    }
+    if (saveBtn) {
+      event.preventDefault();
+      var body = new FormData();
+      body.set("customer_timeline_action", "save_customer_summary");
+      body.set("customer_follow_up_csrf", card.getAttribute("data-ct-csrf") || "");
+      body.set("summary", editor ? editor.innerHTML : "");
+      if (!card.getAttribute("data-ct-csrf")) {
+        var csrfInput = q(card, "[name=customer_follow_up_csrf]");
+        if (csrfInput) { body.set("customer_follow_up_csrf", csrfInput.value); }
+      }
+      saveBtn.disabled = true;
+      fetch(window.location.href, {
+        method: "POST",
+        body: body,
+        headers: { "X-Requested-With": "XMLHttpRequest", "Accept": "application/json" },
+        credentials: "same-origin"
+      }).then(function (response) {
+        return response.text().then(function (text) {
+          var payload = {};
+          if (text) { try { payload = JSON.parse(text); } catch (error) { throw new Error("Unexpected response from the server."); } }
+          return payload;
+        });
+      }).then(function (payload) {
+        saveBtn.disabled = false;
+        if (payload.success && payload.timeline_html) { replaceTimeline(payload.timeline_html); return; }
+        if (status) { flash(status, payload.message || "The summary could not be saved.", !payload.success); }
+      }).catch(function (error) {
+        saveBtn.disabled = false;
+        if (status) { flash(status, error && error.message ? error.message : "The summary could not be saved.", true); }
+      });
+      return;
+    }
+  });
+
+  // ---------- Add / edit one entry ----------
+  var form = document.querySelector("[data-ct-record-form]");
+  if (form) {
+    var editor = q(form, "[data-ct-record-editor]");
+    var hidden = q(form, "[data-ct-record-content]");
+    var statusBox = q(form, "[data-ct-record-status]");
+    var title = q(form, "[data-ct-record-form-title]");
+    var recordId = q(form, "[data-ct-record-id]");
+    var existing = q(form, "[data-ct-record-existing]");
+    var existingLinks = q(form, "[data-ct-record-existing-links]");
+    var shortcuts = [];
+    try { shortcuts = JSON.parse(form.getAttribute("data-ct-shortcuts") || "[]"); } catch (error) { shortcuts = []; }
+
+    function setExisting(list) {
+      list = Array.isArray(list) ? list : [];
+      if (existing) { existing.value = JSON.stringify(list.map(function (item) { return item.name || item; })); }
+      if (!existingLinks) { return; }
+      existingLinks.innerHTML = list.length
+        ? list.map(function (item) {
+            var name = item.name || item;
+            var url = item.url || "";
+            return '<span class="ct-record-existing-item">' + (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(name) + '</a>' : esc(name)) + '</span>';
+          }).join("")
+        : "";
+      existingLinks.hidden = list.length === 0;
+    }
+
+    function resetForm() {
+      if (recordId) { recordId.value = "0"; }
+      if (editor) { editor.innerHTML = ""; }
+      if (hidden) { hidden.value = ""; }
+      var shortcutId = q(form, "[data-ct-record-shortcut-id]");
+      if (shortcutId) { shortcutId.value = ""; }
+      var nextDate = q(form, "[data-ct-record-next-date]");
+      if (nextDate) { nextDate.value = ""; }
+      var round = q(form, "[data-ct-record-round]");
+      if (round) { round.value = round.getAttribute("data-current-round") || ""; }
+      var day = q(form, "[data-ct-record-day]");
+      if (day) { day.value = ""; }
+      var caseSelect = q(form, "[data-ct-record-case]");
+      if (caseSelect) { caseSelect.value = "0"; }
+      var files = q(form, "[data-ct-record-files]");
+      if (files) { files.value = ""; }
+      var search = q(form, "[data-ct-record-shortcut-search]");
+      if (search) { search.value = ""; }
+      setExisting([]);
+      if (title) { title.textContent = "Add a record"; }
+      if (statusBox) { statusBox.hidden = true; }
+    }
+
+    function loadRecord(payload) {
+      payload = payload || {};
+      if (recordId) { recordId.value = String(payload.id || 0); }
+      if (editor) { editor.innerHTML = payload.content || ""; }
+      if (hidden) { hidden.value = payload.content || ""; }
+      var shortcutId = q(form, "[data-ct-record-shortcut-id]");
+      if (shortcutId) { shortcutId.value = String(payload.message_shortcut_id || ""); }
+      var nextDate = q(form, "[data-ct-record-next-date]");
+      if (nextDate) { nextDate.value = payload.next_follow_up_date || ""; }
+      var round = q(form, "[data-ct-record-round]");
+      if (round) { round.value = payload.follow_up_times || round.getAttribute("data-current-round") || ""; }
+      var day = q(form, "[data-ct-record-day]");
+      if (day) { day.value = payload.follow_up_day || ""; }
+      var caseSelect = q(form, "[data-ct-record-case]");
+      if (caseSelect) {
+        var wanted = String(payload.follow_up_id || 0);
+        caseSelect.value = Array.prototype.some.call(caseSelect.options, function (option) { return option.value === wanted; }) ? wanted : "0";
+      }
+      setExisting(payload.attachment_links || []);
+      if (title) { title.textContent = "Edit record #" + (payload.id || ""); }
+    }
+
+    form.addEventListener("click", function (event) {
+      var tool = event.target.closest("[data-ct-record-tool]");
+      if (tool) {
+        event.preventDefault();
+        execTool(editor, tool.getAttribute("data-ct-record-tool"));
+        syncEditor(editor, hidden);
+        return;
+      }
+      if (event.target.closest("[data-ct-record-cancel]")) {
+        event.preventDefault();
+        resetForm();
+        form.open = false;
+        return;
+      }
+    });
+
+    var search = q(form, "[data-ct-record-shortcut-search]");
+    if (search) {
+      search.addEventListener("input", function () {
+        // No dropdown: the old module relied on a shared autocomplete helper. A datalist-free
+        // filter is enough here - pick from the matches by pressing Enter on the first one.
+        search.setAttribute("data-match", "");
+        var typed = search.value.trim().toLowerCase();
+        if (!typed) { return; }
+        for (var i = 0; i < shortcuts.length; i++) {
+          if (String(shortcuts[i].label || "").toLowerCase().indexOf(typed) !== -1) {
+            search.setAttribute("data-match", String(i));
+            return;
+          }
+        }
+      });
+      search.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter") { return; }
+        event.preventDefault();
+        var index = parseInt(search.getAttribute("data-match"), 10);
+        if (isNaN(index) || !shortcuts[index]) { return; }
+        var option = shortcuts[index];
+        if (editor) { editor.innerHTML = String(option.message_html || ""); }
+        var shortcutId = q(form, "[data-ct-record-shortcut-id]");
+        if (shortcutId) { shortcutId.value = String(option.id || ""); }
+      });
+    }
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var content = editor ? editor.innerHTML : "";
+      if (hidden) { hidden.value = content; }
+      if (!String(content).replace(/<[^>]*>/g, "").trim()) {
+        flash(statusBox, "Content is required.", true);
+        if (editor) { editor.focus(); }
+        return;
+      }
+      var submit = q(form, "button[type=submit]");
+      if (submit) { submit.disabled = true; }
+      postToPage(form).then(function (payload) {
+        if (submit) { submit.disabled = false; }
+        if (payload.success && payload.timeline_html) { replaceTimeline(payload.timeline_html); return; }
+        flash(statusBox, payload.message || "The record could not be saved.", true);
+      }).catch(function (error) {
+        if (submit) { submit.disabled = false; }
+        flash(statusBox, error && error.message ? error.message : "The record could not be saved.", true);
+      });
+    });
+
+    window.__ctOpenRecordForm = function (payload) {
+      resetForm();
+      loadRecord(payload);
+      form.open = true;
+      if (form.scrollIntoView) { form.scrollIntoView({ block: "center", behavior: "smooth" }); }
+      if (editor) { editor.focus(); }
+    };
+  }
+
+  // ---------- Per-entry tools ----------
+  document.addEventListener("click", function (event) {
+    var editBtn = event.target.closest("[data-ct-record-edit]");
+    if (editBtn) {
+      event.preventDefault();
+      var payload = {};
+      try { payload = JSON.parse(editBtn.getAttribute("data-ct-record-payload") || "{}"); } catch (error) { payload = {}; }
+      if (typeof window.__ctOpenRecordForm === "function") { window.__ctOpenRecordForm(payload); }
+      return;
+    }
+    var delBtn = event.target.closest("[data-ct-record-delete]");
+    if (!delBtn) { return; }
+    event.preventDefault();
+    var label = delBtn.getAttribute("data-ct-record-label") || "";
+    if (!window.confirm("Delete this record" + (label ? ":\n\n" + label : "") + "\n\nThis cannot be undone.")) { return; }
+
+    var body = new FormData();
+    body.set("customer_timeline_action", "delete_entry");
+    body.set("record_id", delBtn.getAttribute("data-ct-record-delete") || "0");
+    // The record form carries the token as an input; the summary card carries it as an
+    // attribute. Try both, never assume the form is on the page.
+    var csrfInput = document.querySelector("[data-ct-record-fields] [name=customer_follow_up_csrf]");
+    var csrfCard = document.querySelector("[data-ct-summary]");
+    body.set("customer_follow_up_csrf", csrfInput ? csrfInput.value : (csrfCard ? (csrfCard.getAttribute("data-ct-csrf") || "") : ""));
+    delBtn.disabled = true;
+    fetch(window.location.href, {
+      method: "POST",
+      body: body,
+      headers: { "X-Requested-With": "XMLHttpRequest", "Accept": "application/json" },
+      credentials: "same-origin"
+    }).then(function (response) {
+      return response.text().then(function (text) {
+        var payload = {};
+        if (text) { try { payload = JSON.parse(text); } catch (error) { throw new Error("Unexpected response from the server."); } }
+        return payload;
+      });
+    }).then(function (payload) {
+      if (payload.success && payload.timeline_html) { replaceTimeline(payload.timeline_html); return; }
+      delBtn.disabled = false;
+      window.alert(payload.message || "This record could not be deleted.");
+    }).catch(function (error) {
+      delBtn.disabled = false;
+      window.alert(error && error.message ? error.message : "This record could not be deleted.");
+    });
+  });
+})();
+JS;
+
+        return '<script>' . $js . '</script>';
+    }
+}
+
 if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
     /**
      * Builds the two customer-page fragments (Follow-Up workflow and activity timeline) and
      * returns them instead of printing, so the same code serves the first page load and the
      * in-place refresh after a review action.
      */
-    function customerTimelinePreviewBuildPageHtml($connect, $platform, $customerId)
+    function customerTimelinePreviewBuildPageHtml($connect, $platform, $customerId, $canManageRecords = false)
     {
         $platform = strtolower(trim((string) $platform));
         $customerId = (int) $customerId;
@@ -1332,6 +2589,15 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
         ) {
             return array('workflow' => '', 'timeline' => '');
         }
+
+        // The timeline took over the old log module's job, so it carries the same two
+        // pieces that used to sit above it: the customer Summary and the entry tools.
+        // The page already resolved its own action, so the pin check is the only gate left.
+        $canManageRecords = $canManageRecords && customerTimelinePreviewIsActionAllowed($connect);
+        if (empty($_SESSION['customer_follow_up_csrf'])) {
+            $_SESSION['customer_follow_up_csrf'] = bin2hex(random_bytes(32));
+        }
+        $entryCsrf = customerTimelinePreviewEscape((string) $_SESSION['customer_follow_up_csrf']);
 
         $noteRows = array();
         $events = array();
@@ -1563,6 +2829,40 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
                 .customer-timeline-preview .ct-count { border:1px solid #d3e0e8; border-radius:999px; padding:.28rem .7rem; background:#f5f9fb; color:#405d70; font-size:.82rem; white-space:nowrap; }
                 .customer-timeline-preview .ct-list { position:relative; padding-left:1.35rem; }
                 .customer-timeline-preview .ct-list:before { content:""; position:absolute; left:.32rem; top:.35rem; bottom:.35rem; width:2px; background:var(--ct-line); }
+                .customer-timeline-preview .ct-summary { margin:0 0 1rem; border:1px solid #cfdde6; border-left:5px solid #294e63; border-radius:.45rem; background:#f7fafc; padding:.85rem 1rem; }
+                .customer-timeline-preview .ct-summary-head { display:flex; justify-content:space-between; align-items:center; gap:.6rem; flex-wrap:wrap; margin-bottom:.45rem; }
+                .customer-timeline-preview .ct-summary-title { font-size:.78rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:#37617a; }
+                .customer-timeline-preview .ct-summary-body { color:#1f3542; font-size:.93rem; line-height:1.6; overflow-wrap:anywhere; }
+                .customer-timeline-preview .ct-summary-body p:last-child { margin-bottom:0; }
+                .customer-timeline-preview .ct-summary-empty { color:#7b8d99; font-style:italic; }
+                .customer-timeline-preview .ct-summary-edit { margin-top:.55rem; }
+                .customer-timeline-preview .ct-summary-actions { display:flex; align-items:center; gap:.45rem; flex-wrap:wrap; margin-top:.5rem; }
+                .customer-timeline-preview .ct-record-tools { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; margin-top:.6rem; padding-top:.5rem; border-top:1px dashed #e4ebf0; }
+                .customer-timeline-preview .ct-record-tools-label { color:#6a7d89; font-size:.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; margin-right:.15rem; }
+                .customer-timeline-preview .ct-record-btn { font-size:.78rem; padding:.16rem .55rem; }
+                .customer-timeline-preview .ct-record-form { margin:0 0 1rem; border:1px solid #cfdde6; border-radius:.45rem; background:#fbfdfe; }
+                .customer-timeline-preview .ct-record-form > summary { cursor:pointer; padding:.7rem .95rem; font-weight:750; color:#21475d; background:#eef5f9; border-radius:.45rem; list-style:none; }
+                .customer-timeline-preview .ct-record-form > summary::-webkit-details-marker { display:none; }
+                .customer-timeline-preview .ct-record-form > summary:after { content:"+"; float:right; font-weight:700; color:#3c6a85; }
+                .customer-timeline-preview .ct-record-form[open] > summary { border-bottom:1px solid #dde8ef; border-radius:.45rem .45rem 0 0; }
+                .customer-timeline-preview .ct-record-form[open] > summary:after { content:"−"; }
+                .customer-timeline-preview .ct-record-form form { padding:.85rem .95rem 1rem; }
+                .customer-timeline-preview .ct-record-field { margin-bottom:.8rem; }
+                .customer-timeline-preview .ct-record-label { display:block; font-size:.8rem; font-weight:700; color:#41637a; margin-bottom:.28rem; }
+                .customer-timeline-preview .ct-record-input { display:block; width:100%; max-width:100%; padding:.4rem .55rem; border:1px solid #c8d6df; border-radius:.3rem; font-size:.9rem; background:#fff; }
+                .customer-timeline-preview .ct-record-note { color:#6d818e; font-size:.78rem; margin-top:.25rem; }
+                .customer-timeline-preview .ct-record-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.7rem; }
+                .customer-timeline-preview .ct-record-editor { min-height:6rem; padding:.5rem .6rem; border:1px solid #c8d6df; border-radius:.3rem; background:#fff; font-size:.9rem; line-height:1.6; overflow-wrap:anywhere; }
+                .customer-timeline-preview .ct-record-editor:focus { outline:2px solid #a9cbdd; outline-offset:1px; }
+                .customer-timeline-preview .ct-record-editor p { margin:0 0 .6em; }
+                .customer-timeline-preview .ct-record-editor-tools { display:flex; gap:.25rem; flex-wrap:wrap; margin-bottom:.3rem; }
+                .customer-timeline-preview .ct-editor-btn { border:1px solid #cbdae3; border-radius:.25rem; background:#fff; color:#33566b; font-size:.78rem; padding:.14rem .45rem; line-height:1.4; }
+                .customer-timeline-preview .ct-editor-btn:hover { background:#eef5f9; }
+                .customer-timeline-preview .ct-record-existing { display:flex; gap:.4rem; flex-wrap:wrap; margin-top:.35rem; }
+                .customer-timeline-preview .ct-record-existing-item { display:inline-flex; align-items:center; gap:.3rem; border:1px solid #cbdbe4; border-radius:.25rem; background:#fff; padding:.15rem .4rem; font-size:.8rem; color:#2d5c77; }
+                .customer-timeline-preview .ct-record-actions { display:flex; align-items:center; gap:.45rem; flex-wrap:wrap; margin-top:.85rem; }
+                .customer-timeline-preview .ct-record-status { font-size:.82rem; color:#2e693b; }
+                .customer-timeline-preview .ct-record-status.is-danger { color:#a03f35; }
                 .customer-timeline-preview .ct-event { position:relative; border:1px solid #dce5eb; border-radius:.45rem; background:#fff; padding:.9rem 1rem; margin:0 0 .7rem; box-shadow:0 1px 2px rgba(28,56,73,.04); }
                 .customer-timeline-preview .ct-event-marker { position:absolute; left:-1.34rem; top:1.1rem; width:.62rem; height:.62rem; border:2px solid var(--ct-accent); border-radius:50%; background:#fff; }
                 .customer-timeline-preview .ct-event-action .ct-event-marker { border-color:#a86a2c; }
@@ -1661,6 +2961,8 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
                 </div>
                 <span class="ct-count"><?php echo (int) $eventCount; ?> events</span>
             </div>
+            <?php echo customerTimelinePreviewRenderSummaryCard($connect, $platform, $customerId, $entryCsrf, $canManageRecords); ?>
+            <?php echo customerTimelinePreviewRenderRecordForm($connect, $platform, $customerId, $entryCsrf, $canManageRecords); ?>
             <?php if (empty($events)) { ?>
                 <div class="ct-empty">No customer activity records were found.</div>
             <?php } else { ?>
@@ -1694,6 +2996,7 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
                 <?php if (count($events) >= 100) { ?><div class="ct-intro">Showing the latest 100 events.</div><?php } ?>
             <?php } ?>
             <?php echo customerTimelinePreviewRenderLightboxMarkup(); ?>
+            <?php echo customerTimelinePreviewRenderEntryScript($canManageRecords); ?>
         </section>
         <?php
         $timelineHtml = ob_get_clean();
@@ -1702,9 +3005,9 @@ if (!function_exists('customerTimelinePreviewBuildPageHtml')) {
 }
 
 if (!function_exists('customerTimelineRenderCustomerPreview')) {
-    function customerTimelineRenderCustomerPreview($connect, $platform, $customerId)
+    function customerTimelineRenderCustomerPreview($connect, $platform, $customerId, $canManageRecords = false)
     {
-        $fragments = customerTimelinePreviewBuildPageHtml($connect, $platform, $customerId);
+        $fragments = customerTimelinePreviewBuildPageHtml($connect, $platform, $customerId, $canManageRecords);
         if (!empty($fragments['workflow'])) {
             echo '<div class="customer-timeline-workflow-slot" data-customer-timeline-workflow>' . $fragments['workflow'] . '</div>';
         }
@@ -1715,8 +3018,8 @@ if (!function_exists('customerTimelineRenderCustomerPreview')) {
 }
 
 if (!function_exists('customerTimelineRenderCustomerInfoPreview')) {
-    function customerTimelineRenderCustomerInfoPreview($connect, $customerId)
+    function customerTimelineRenderCustomerInfoPreview($connect, $customerId, $canManageRecords = false)
     {
-        customerTimelineRenderCustomerPreview($connect, 'customer_info', $customerId);
+        customerTimelineRenderCustomerPreview($connect, 'customer_info', $customerId, $canManageRecords);
     }
 }
