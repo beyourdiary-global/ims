@@ -691,14 +691,44 @@ if (isset($_SESSION['tempValConfirmBox'])) {
 
                     <?php
                     if ($dataId) {
-                        // The old log module is gone from this page; the timeline below does
-                        // its job. One thing it still owes the reader is the pending delete
-                        // request, which used to arrive inside that module's panel.
-                        if (!empty($customerInfoUserRecordLogApproval['panel_html'])) {
-                            echo '<div class="customer-original-log">'
-                                . $customerInfoUserRecordLogApproval['panel_html']
-                                . '</div>';
+                        $customerLabel = '';
+                        if (isset($row['name']) && trim((string) $row['name']) !== '') {
+                            $customerLabel = trim((string) $row['name']);
+                            if (isset($row['last_name']) && trim((string) $row['last_name']) !== '') {
+                                $customerLabel .= ' ' . trim((string) $row['last_name']);
+                            }
                         }
+
+                        $customerLogReturnUrl = $SITEURL . '/customer/customerInfo.php?id=' . (int) $dataId;
+                        if ($act !== '') {
+                            $customerLogReturnUrl .= '&act=' . urlencode((string) $act);
+                        }
+
+                        $customerLogContext = urlResolveUserRecordLogContext($connect, $connect, array(
+                            'customer_id' => (int) $dataId,
+                            'customer_column' => 'cust_id',
+                            'customer_label' => $customerLabel,
+                            'return_url' => $customerLogReturnUrl,
+                            'ajax_url' => $SITEURL . '/users/user_record_log.php',
+                            'customer_only' => true,
+                            'customer_lookup_connect' => $connect,
+                        ));
+
+                        // Kept on the page until the timeline has been checked against live
+                        // data, but hidden: it renders nothing the reader can reach, and its
+                        // own save handlers only fire on a form submit that cannot happen here.
+                        echo '<div class="customer-original-log" hidden aria-hidden="true">';
+                        urlRenderUserRecordLogModule($connect, $connect, array(
+                            'table_name' => USER_RECORD_LOG,
+                            'context' => $customerLogContext,
+                            'section_heading' => 'User Record Log',
+                            'show_scope_note' => true,
+                            'approval_panel_html' => isset($customerInfoUserRecordLogApproval['panel_html']) ? $customerInfoUserRecordLogApproval['panel_html'] : '',
+                            'approval_record_id' => isset($customerInfoUserRecordLogApproval['approval_record_id']) ? $customerInfoUserRecordLogApproval['approval_record_id'] : 0,
+                            'approval_request_id' => isset($customerInfoUserRecordLogApproval['approval_request_id']) ? $customerInfoUserRecordLogApproval['approval_request_id'] : 0,
+                            'approval_action_url' => isset($customerInfoUserRecordLogApproval['action_url']) ? $customerInfoUserRecordLogApproval['action_url'] : '',
+                        ));
+                        echo '</div>';
                     }
                     if ($dataId && isset($row['id']) && isActionAllowed($pageAction, $pinAccess)) {
                         customerTimelineRenderCustomerInfoPreview($connect, (int) $dataId, $canManageCustomerRecords);

@@ -1560,6 +1560,25 @@ if (!function_exists('customerTimelinePreviewRenderRecordForm')) {
         }
         $html .= $shortcutList;
 
+        // Which follow-up this entry belongs to, written into the entry text as a
+        // "Follow-Up Round: N" line. The suggestions come from the rounds already open on
+        // this customer's cases, plus one past the highest, because the usual next entry
+        // continues the conversation rather than restating the current round.
+        $roundSuggestions = array();
+        foreach ($caseOptions as $caseOption) {
+            if (!empty($caseOption['round'])) {
+                $roundSuggestions[] = (int) $caseOption['round'];
+            }
+        }
+        if ($currentRoundNo > 0) {
+            $roundSuggestions[] = $currentRoundNo;
+        }
+        $roundSuggestions = array_values(array_unique(array_filter($roundSuggestions, function ($value) {
+            return $value > 0;
+        })));
+        sort($roundSuggestions);
+        $roundNext = !empty($roundSuggestions) ? (max($roundSuggestions) + 1) : 1;
+
         $html .= '<div class="ct-record-row">';
         $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-next-date">Next follow-up date</label>';
         $html .= '<input type="date" class="ct-record-input" id="ct-record-next-date" name="next_follow_up_date" data-ct-record-next-date></div>';
@@ -1569,6 +1588,18 @@ if (!function_exists('customerTimelinePreviewRenderRecordForm')) {
         $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-day">Follow-up day</label>';
         $html .= '<input type="text" class="ct-record-input" id="ct-record-day" name="follow_up_day" data-ct-record-day></div>';
         $html .= '</div>';
+
+        // This one is content, not scheduling: it says which follow-up the entry is about.
+        // A datalist keeps it a free number while still offering the rounds already in play.
+        $html .= '<div class="ct-record-field"><label class="ct-record-label" for="ct-record-entry-round">This entry is follow-up</label>';
+        $html .= '<input type="number" min="1" step="1" class="ct-record-input" id="ct-record-entry-round" list="ct-record-entry-round-options" placeholder="' . $roundNext . '" data-ct-record-entry-round autocomplete="off">';
+        $roundListHtml = '';
+        foreach ($roundSuggestions as $roundSuggestion) {
+            $roundListHtml .= '<option value="' . (int) $roundSuggestion . '"></option>';
+        }
+        $roundListHtml .= '<option value="' . $roundNext . '"></option>';
+        $html .= '<datalist id="ct-record-entry-round-options">' . $roundListHtml . '</datalist>';
+        $html .= '<div class="ct-record-note">Inserted into the text as <code>Follow-Up Round: N</code>. Type any number, or pick one already on this customer. Leave it empty if the entry is not about a follow-up.</div></div>';
 
         if (!empty($caseOptions)) {
             $optionsHtml = '<option value="0">Auto (use the open case, or start a new one)</option>';
@@ -2415,6 +2446,8 @@ if (!function_exists('customerTimelinePreviewRenderEntryScript')) {
       if (day) { day.value = ""; }
       var caseSelect = q(form, "[data-ct-record-case]");
       if (caseSelect) { caseSelect.value = "0"; }
+      var entryRound = q(form, "[data-ct-record-entry-round]");
+      if (entryRound) { entryRound.value = ""; }
       var files = q(form, "[data-ct-record-files]");
       if (files) { files.value = ""; }
       var search = q(form, "[data-ct-record-shortcut-search]");
@@ -2443,7 +2476,75 @@ if (!function_exists('customerTimelinePreviewRenderEntryScript')) {
         caseSelect.value = Array.prototype.some.call(caseSelect.options, function (option) { return option.value === wanted; }) ? wanted : "0";
       }
       setExisting(payload.attachment_links || []);
+      // Editing: read the round back out of the text so the box shows what is really there.
+      var entryRound = q(form, "[data-ct-record-entry-round]");
+      if (entryRound) {
+        var existingRound = readRoundFromContent(payload.content || "");
+        entryRound.value = existingRound > 0 ? existingRound : "";
+      }
       if (title) { title.textContent = "Edit record #" + (payload.id || ""); }
+    }
+
+    // The round lives in the entry text, not in a column, so it is written and rewritten
+    // there. Keeping it in the text means the reader can still edit that line by hand and
+    // the saved value is whatever is left in the editor.
+    var ROUND_LINE = /^(\s*)Follow-Up Round:\s*\d+\s*$/i;
+
+    function readRoundFromContent(content) {
+      var holder = document.createElement("div");
+      holder.innerHTML = String(content || "");
+      // Read block by block: adjacent <div>s carry no newline between them in textContent,
+      // so splitting the whole thing on line breaks finds one line and no round at all.
+      var blocks = Array.prototype.slice.call(holder.children);
+      for (var i = 0; i < blocks.length; i++) {
+        var match = (blocks[i].textContent || "").replace(/\u00a0/g, " ").match(/^\s*Follow-Up Round:\s*(\d+)\s*$/i);
+        if (match) { return parseInt(match[1], 10) || 0; }
+      }
+      var lines = (holder.textContent || "").replace(/\u00a0/g, " ").split(/\r?\n/);
+      for (var j = 0; j < lines.length; j++) {
+        var loose = lines[j].match(/^\s*Follow-Up Round:\s*(\d+)\s*$/i);
+        if (loose) { return parseInt(loose[1], 10) || 0; }
+      }
+      // Last case: a line typed straight into the editor and broken with <br>, where the
+      // only text node holds everything up to the first break.
+      var nodes = Array.prototype.slice.call(holder.childNodes);
+      for (var k = 0; k < nodes.length; k++) {
+        if (nodes[k].nodeType !== 3) { continue; }
+        var typed = (nodes[k].nodeValue || "").replace(/\u00a0/g, " ").match(/^\s*Follow-Up Round:\s*(\d+)\s*$/i);
+        if (typed) { return parseInt(typed[1], 10) || 0; }
+      }
+      return 0;
+    }
+
+    function stripRoundLine(content) {
+      // Work on live nodes, not on the serialized string: a regex over innerHTML leaves
+      // stray closing tags behind each time the round is rewritten, and the block wrapper
+      // of the removed line is part of what has to go.
+      var holder = document.createElement("div");
+      holder.innerHTML = String(content || "");
+      var blocks = Array.prototype.slice.call(holder.children);
+      for (var i = 0; i < blocks.length; i++) {
+        var text = (blocks[i].textContent || "").replace(/\u00a0/g, " ").trim();
+        if (ROUND_LINE.test(text)) { holder.removeChild(blocks[i]); }
+      }
+      // A round line typed straight into the editor with no block around it sits in the
+      // holder's own text nodes, so those are swept too before it gets re-added on top.
+      var leftovers = Array.prototype.slice.call(holder.childNodes).filter(function (node) {
+        return node.nodeType === 3 && ROUND_LINE.test((node.nodeValue || "").replace(/\u00a0/g, " ").trim());
+      });
+      for (var k = 0; k < leftovers.length; k++) { holder.removeChild(leftovers[k]); }
+      return holder.innerHTML;
+    }
+
+    function applyRoundToContent(round) {
+      if (!editor) { return; }
+      var clean = stripRoundLine(editor.innerHTML);
+      if (round > 0) {
+        editor.innerHTML = "<div>Follow-Up Round: " + round + "</div>" + clean;
+      } else {
+        editor.innerHTML = clean;
+      }
+      syncEditor(editor, hidden);
     }
 
     form.addEventListener("click", function (event) {
@@ -2461,6 +2562,18 @@ if (!function_exists('customerTimelinePreviewRenderEntryScript')) {
         return;
       }
     });
+
+    var entryRoundInput = q(form, "[data-ct-record-entry-round]");
+    if (entryRoundInput) {
+      // Write on input, not on change: a number field only fires change on blur, and a
+      // reader who types 3 then saves would otherwise store no round line at all.
+      entryRoundInput.addEventListener("input", function () {
+        applyRoundToContent(parseInt(entryRoundInput.value, 10) || 0);
+      });
+      entryRoundInput.addEventListener("change", function () {
+        applyRoundToContent(parseInt(entryRoundInput.value, 10) || 0);
+      });
+    }
 
     var search = q(form, "[data-ct-record-shortcut-search]");
     if (search) {
@@ -2483,7 +2596,11 @@ if (!function_exists('customerTimelinePreviewRenderEntryScript')) {
         var index = parseInt(search.getAttribute("data-match"), 10);
         if (isNaN(index) || !shortcuts[index]) { return; }
         var option = shortcuts[index];
+        var keptRound = entryRoundInput ? (parseInt(entryRoundInput.value, 10) || 0) : 0;
         if (editor) { editor.innerHTML = String(option.message_html || ""); }
+        // Picking a shortcut replaces the whole body, which would take the round line with
+        // it. Put the reader's round back on top instead of silently dropping it.
+        if (keptRound > 0) { applyRoundToContent(keptRound); } else { syncEditor(editor, hidden); }
         var shortcutId = q(form, "[data-ct-record-shortcut-id]");
         if (shortcutId) { shortcutId.value = String(option.id || ""); }
       });
@@ -2502,7 +2619,14 @@ if (!function_exists('customerTimelinePreviewRenderEntryScript')) {
       if (submit) { submit.disabled = true; }
       postToPage(form).then(function (payload) {
         if (submit) { submit.disabled = false; }
-        if (payload.success && payload.timeline_html) { replaceTimeline(payload.timeline_html); return; }
+        if (payload.success && payload.timeline_html) {
+          replaceTimeline(payload.timeline_html);
+          // The entry is already in the rebuilt timeline, so leaving the text in the editor
+          // only invites a second copy being saved on the next click.
+          resetForm();
+          form.open = false;
+          return;
+        }
         flash(statusBox, payload.message || "The record could not be saved.", true);
       }).catch(function (error) {
         if (submit) { submit.disabled = false; }

@@ -61,7 +61,11 @@ if (!function_exists('urlGetUserRecordLogFollowUpCaseOptions')) {
                 $label .= ' · ' . ucwords($caseStatus);
             }
 
-            $options[] = array('id' => (int) $caseRow['id'], 'label' => $label);
+            $options[] = array(
+                'id' => (int) $caseRow['id'],
+                'label' => $label,
+                'round' => max(1, $roundNo),
+            );
         }
 
         return $options;

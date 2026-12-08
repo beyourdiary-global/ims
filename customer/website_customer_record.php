@@ -996,11 +996,35 @@ if (($dataId) && !($act) && (USER_ID != '') && ($_SESSION['viewChk'] != 1) && ($
                 </form>
 
                 <?php
-                // The old log module is gone from this page; the timeline below does its job.
-                // One thing it still owes the reader is the pending delete request, which
-                // used to arrive inside that module's panel.
-                if ($dataId && !empty($websiteUserRecordLogApproval['panel_html'])) {
-                    echo '<div class="customer-original-log">' . $websiteUserRecordLogApproval['panel_html'] . '</div>';
+                if ($dataId) {
+                    $customerLogReturnUrl = $SITEURL . '/customer/website_customer_record.php?id=' . (int) $dataId;
+                    if ($act !== '') {
+                        $customerLogReturnUrl .= '&act=' . urlencode((string) $act);
+                    }
+
+                    $customerLogContext = urlResolveUserRecordLogContext($connect, $connect, array(
+                        'customer_id' => (int) $dataId,
+                        'customer_column' => 'website_cust_id',
+                        'customer_label' => isset($row['name']) ? $row['name'] : '',
+                        'return_url' => $customerLogReturnUrl,
+                        'ajax_url' => $SITEURL . '/users/user_record_log.php',
+                        'customer_only' => true,
+                    ));
+
+                    // Kept on the page until the timeline has been checked against live data,
+                    // but hidden: it renders nothing the reader can reach.
+                    echo '<div class="customer-original-log" hidden aria-hidden="true">';
+                    urlRenderUserRecordLogModule($connect, $connect, array(
+                        'table_name' => USER_RECORD_LOG,
+                        'context' => $customerLogContext,
+                        'section_heading' => 'User Record Log',
+                        'show_scope_note' => true,
+                        'approval_panel_html' => isset($websiteUserRecordLogApproval['panel_html']) ? $websiteUserRecordLogApproval['panel_html'] : '',
+                        'approval_record_id' => isset($websiteUserRecordLogApproval['approval_record_id']) ? $websiteUserRecordLogApproval['approval_record_id'] : 0,
+                        'approval_request_id' => isset($websiteUserRecordLogApproval['approval_request_id']) ? $websiteUserRecordLogApproval['approval_request_id'] : 0,
+                        'approval_action_url' => isset($websiteUserRecordLogApproval['action_url']) ? $websiteUserRecordLogApproval['action_url'] : '',
+                    ));
+                    echo '</div>';
                 }
                 if ($dataId && isset($row['id']) && isActionAllowed($pageAction, $pinAccess)) {
                     customerTimelineRenderCustomerPreview($connect, 'website', (int) $dataId, $canManageCustomerRecords);
