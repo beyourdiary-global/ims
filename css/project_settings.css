@@ -90,20 +90,6 @@
   grid-template-columns: auto minmax(0, 1.8fr) minmax(240px, 1fr) 140px;
 }
 
-.task-project-row-move-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  width: 32px;
-}
-
-.task-project-row-move-controls .btn {
-  min-width: 0;
-  padding-left: 0;
-  padding-right: 0;
-  line-height: 1;
-}
-
 .task-project-worktype-row {
   grid-template-columns: minmax(0, 1.8fr) 96px 140px;
   position: relative;
@@ -118,6 +104,35 @@
 .task-project-settings-row .form-select,
 .task-project-settings-row .form-control {
   width: 100%;
+}
+
+.task-project-status-row .task-project-row-move-controls {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.125rem;
+  width: auto;
+}
+
+.task-project-status-row .task-project-row-move-controls .btn {
+  width: 26px;
+  min-width: 26px;
+  height: 38px;
+  padding: 0;
+  line-height: 1;
+  border-color: transparent;
+  background-color: transparent;
+  color: #8a939c;
+}
+
+.task-project-status-row .task-project-row-move-controls .btn:hover,
+.task-project-status-row .task-project-row-move-controls .btn:focus-visible {
+  border-color: #dee2e6;
+  background-color: #eef0f3;
+  color: #0d6efd;
+}
+
+.task-project-status-row .task-project-row-move-controls .btn i {
+  font-size: 0.75rem;
 }
 
 .task-project-color-control {
