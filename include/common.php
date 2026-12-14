@@ -10209,10 +10209,37 @@ if (!function_exists('customerLabelGetRealtimeSyncCacheTtl')) {
     }
 }
 
+if (!function_exists('customerLabelGetCacheDir')) {
+    /**
+     * The one runtime cache folder. Both the label snapshot and the record list
+     * fragments live under it, so there is a single place that can be missing or
+     * unwritable and a single place to look when caching silently stops working.
+     *
+     * Nothing used to create it and nothing shipped it, so on a deploy that had
+     * never had a cache folder the writes all bailed out at the mkdir check and
+     * every page recomputed from the database. Creating it on demand keeps that
+     * from coming back.
+     */
+    function customerLabelGetCacheDir()
+    {
+        $cacheDir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'cache';
+        if (!is_dir($cacheDir)) {
+            @mkdir($cacheDir, 0777, true);
+        }
+
+        return is_dir($cacheDir) ? $cacheDir : '';
+    }
+}
+
 if (!function_exists('customerLabelGetRealtimeSyncCachePath')) {
     function customerLabelGetRealtimeSyncCachePath()
     {
-        return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'cache' . DIRECTORY_SEPARATOR . 'customer_label_assignment_dataset.json';
+        $cacheDir = customerLabelGetCacheDir();
+        if ($cacheDir === '') {
+            return '';
+        }
+
+        return $cacheDir . DIRECTORY_SEPARATOR . 'customer_label_assignment_dataset.json';
     }
 }
 
@@ -10882,7 +10909,12 @@ if (!function_exists('customerLabelPrepareCustomerRows')) {
 if (!function_exists('shopeeCustomerRecordListCacheDir')) {
     function shopeeCustomerRecordListCacheDir()
     {
-        return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'cache' . DIRECTORY_SEPARATOR . 'shopee_customer_record_list';
+        $cacheDir = customerLabelGetCacheDir();
+        if ($cacheDir === '') {
+            return '';
+        }
+
+        return $cacheDir . DIRECTORY_SEPARATOR . 'shopee_customer_record_list';
     }
 }
 
@@ -10937,7 +10969,12 @@ if (!function_exists('shopeeCustomerRecordListCacheKey')) {
 if (!function_exists('shopeeCustomerRecordListCachePath')) {
     function shopeeCustomerRecordListCachePath($params = array())
     {
-        return shopeeCustomerRecordListCacheDir() . DIRECTORY_SEPARATOR . shopeeCustomerRecordListCacheKey($params) . '.json';
+        $cacheDir = shopeeCustomerRecordListCacheDir();
+        if ($cacheDir === '') {
+            return '';
+        }
+
+        return $cacheDir . DIRECTORY_SEPARATOR . shopeeCustomerRecordListCacheKey($params) . '.json';
     }
 }
 
@@ -10983,6 +11020,10 @@ if (!function_exists('shopeeCustomerRecordWriteListCache')) {
         }
 
         $cachePath = shopeeCustomerRecordListCachePath($params);
+        if ($cachePath === '') {
+            return false;
+        }
+
         $payload = array(
             'generated_at' => time(),
             'dataset' => $dataset,

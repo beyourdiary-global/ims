@@ -1,0 +1,6 @@
+# Runtime cache. Nothing in here is meant to be committed, but the folder has to
+# exist: the code that writes into it bails out when mkdir fails, so a fresh
+# deploy without this directory silently runs with caching disabled.
+*
+!.gitignore
+!.htaccess
