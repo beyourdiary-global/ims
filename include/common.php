@@ -10243,8 +10243,106 @@ if (!function_exists('customerLabelGetRealtimeSyncCachePath')) {
     }
 }
 
+if (!function_exists('customerLabelGetCacheStamp')) {
+    /**
+     * A short fingerprint of the rows that decide who gets which label.
+     *
+     * Every write that can move a customer into a different label range touches
+     * one of these tables, so the stamp changes whenever the cached snapshot
+     * would have come out differently. Storing it next to the snapshot turns the
+     * TTL into a safety net instead of the only thing standing between the user
+     * and a stale label.
+     */
+    function customerLabelGetCacheStamp($connect)
+    {
+        $tables = array(BRAND, BRD_SERIES, SHOPEE_CUST_INFO);
+        $parts = array();
+
+        foreach ($tables as $tableName) {
+            $sql = "SHOW TABLE STATUS LIKE '" . $tableName . "'";
+            $result = @mysqli_query($connect, $sql);
+            if (!$result || mysqli_num_rows($result) !== 1) {
+                mysqli_free_result($result);
+                continue;
+            }
+
+            $row = mysqli_fetch_assoc($result);
+            mysqli_free_result($result);
+
+            $parts[] = $tableName . ':'
+                . (isset($row['Rows']) ? (string) $row['Rows'] : '')
+                . ':'
+                . (isset($row['Update_time']) ? (string) $row['Update_time'] : '');
+        }
+
+        $parts[] = 'seg:' . customerLabelGetTableWriteStamp($connect, CUR_SEGMENTATION);
+        $parts[] = 'lvl:' . customerLabelGetTableWriteStamp($connect, CUS_LEVEL);
+        $parts[] = 'rep:' . customerLabelGetTableWriteStamp($connect, CUS_REPEAT);
+
+        return sha1(implode('|', $parts));
+    }
+}
+
+if (!function_exists('customerLabelGetTableWriteStamp')) {
+    /**
+     * Latest write time on a label rule table, read from the data itself.
+     *
+     * Update_time from SHOW TABLE STATUS is empty for InnoDB tables that live in
+     * the shared system tablespace, which is common on cPanel, so the rules get
+     * their stamp from MAX() over the date and time columns instead.
+     */
+    function customerLabelGetTableWriteStamp($connect, $tableName)
+    {
+        $tableName = trim((string) $tableName);
+        if ($tableName === '') {
+            return '';
+        }
+
+        $columns = array();
+        $result = @mysqli_query($connect, 'SHOW COLUMNS FROM ' . $tableName);
+        if ($result) {
+            while ($column = mysqli_fetch_assoc($result)) {
+                if (isset($column['Field'])) {
+                    $columns[] = strtolower((string) $column['Field']);
+                }
+            }
+            mysqli_free_result($result);
+        }
+
+        $dateColumn = '';
+        $timeColumn = '';
+        foreach (array('update_date', 'create_date') as $candidate) {
+            if (in_array($candidate, $columns, true)) {
+                $dateColumn = $candidate;
+                break;
+            }
+        }
+        foreach (array('update_time', 'create_time') as $candidate) {
+            if (in_array($candidate, $columns, true)) {
+                $timeColumn = $candidate;
+                break;
+            }
+        }
+
+        if ($dateColumn === '') {
+            return '';
+        }
+
+        $select = 'MAX(CONCAT(' . $dateColumn . ",' '," . ($timeColumn !== '' ? $timeColumn : $dateColumn) . '))';
+        $result = @mysqli_query($connect, 'SELECT ' . $select . ' AS stamp FROM ' . $tableName);
+        if (!$result) {
+            return '';
+        }
+
+        $row = mysqli_fetch_assoc($result);
+        mysqli_free_result($result);
+
+        return isset($row['stamp']) ? (string) $row['stamp'] : '';
+    }
+}
+
 if (!function_exists('customerLabelReadRealtimeSyncCache')) {
-    function customerLabelReadRealtimeSyncCache()
+    function customerLabelReadRealtimeSyncCache($connect = null)
     {
         $cachePath = customerLabelGetRealtimeSyncCachePath();
         if ($cachePath === '' || !is_file($cachePath) || !is_readable($cachePath)) {
@@ -10265,6 +10363,16 @@ if (!function_exists('customerLabelReadRealtimeSyncCache')) {
         $dataset = isset($cachePayload['dataset']) && is_array($cachePayload['dataset']) ? $cachePayload['dataset'] : null;
         if ($expiresAt <= time() || !is_array($dataset)) {
             return null;
+        }
+
+        // A snapshot taken before a customer or a rule was edited is worse than no
+        // snapshot at all, because it looks like an answer. Compare the stamp and
+        // rebuild instead of serving a label the rules no longer produce.
+        if ($connect instanceof mysqli) {
+            $cachedStamp = isset($cachePayload['stamp']) ? (string) $cachePayload['stamp'] : '';
+            if ($cachedStamp === '' || !hash_equals($cachedStamp, customerLabelGetCacheStamp($connect))) {
+                return null;
+            }
         }
 
         $dataset['cache_source'] = 'shared_ttl';
@@ -10310,10 +10418,13 @@ if (!function_exists('customerLabelWriteRealtimeSyncCache')) {
             return false;
         }
 
+        global $connect;
+
         $ttl = customerLabelGetRealtimeSyncCacheTtl();
         $payload = array(
             'generated_at' => time(),
             'expires_at' => time() + max(1, (int) $ttl),
+            'stamp' => ($connect instanceof mysqli) ? customerLabelGetCacheStamp($connect) : '',
             'dataset' => $dataset,
         );
 
@@ -10357,7 +10468,7 @@ if (!function_exists('customerLabelEnsureRealtimeSync')) {
             }
         }
 
-        $cachedDataset = customerLabelReadRealtimeSyncCache();
+        $cachedDataset = customerLabelReadRealtimeSyncCache($connect);
         if (is_array($cachedDataset)) {
             $lastResult = $cachedDataset;
             $hasSynced = true;
