@@ -223,6 +223,10 @@ if (post('actionBtn')) {
                 audit_log($log);
             }
 
+            if (in_array($act, array('I', 'E', 'D'), true) && function_exists('customerLabelClearRealtimeSyncCache')) {
+                customerLabelClearRealtimeSyncCache();
+            }
+
             break;
 
         case 'back':

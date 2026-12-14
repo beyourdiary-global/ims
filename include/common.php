@@ -10246,6 +10246,30 @@ if (!function_exists('customerLabelReadRealtimeSyncCache')) {
     }
 }
 
+if (!function_exists('customerLabelClearRealtimeSyncCache')) {
+    /**
+     * Drop the shared label-assignment snapshot so the next page view recomputes
+     * from the rules that are currently in the table.
+     *
+     * Editing a rule used to leave the old snapshot in place, so the labels on the
+     * record list kept reflecting the previous box / amount ranges until the TTL
+     * ran out. Anything that writes to a label table has to call this.
+     */
+    function customerLabelClearRealtimeSyncCache()
+    {
+        $cachePath = customerLabelGetRealtimeSyncCachePath();
+        if ($cachePath !== '' && is_file($cachePath)) {
+            @unlink($cachePath);
+        }
+
+        if (function_exists('shopeeCustomerRecordClearListCache')) {
+            shopeeCustomerRecordClearListCache();
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('customerLabelWriteRealtimeSyncCache')) {
     function customerLabelWriteRealtimeSyncCache($dataset)
     {
