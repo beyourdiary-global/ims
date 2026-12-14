@@ -3988,46 +3988,103 @@ function postAction(payload, onDone, onFail) {
     ajaxOptions.timeout = 60000;
   }
 
-  return $.ajax(ajaxOptions)
-    .done(function (res) {
-      if (!res || !res.ok) {
-        notify(res && res.message ? res.message : "Request failed.");
-        if (typeof onFail === "function") {
-          onFail(res);
+  function applyToken(token) {
+    csrfToken = token;
+    if (window.taskBoardConfig) {
+      window.taskBoardConfig.csrfToken = token;
+    }
+    if (requestData instanceof FormData) {
+      requestData.set("csrf_token", token);
+    } else {
+      requestData.csrf_token = token;
+    }
+    ajaxOptions.data = requestData;
+  }
+
+  function isTokenError(res) {
+    return !!res
+      && typeof res.message === "string"
+      && /invalid session token/i.test(res.message);
+  }
+
+  function refreshTokenAndRetry() {
+    $.ajax({
+      url: ajaxUrl,
+      method: "POST",
+      dataType: "json",
+      data: (function () {
+        var d = { task_action: "get_csrf_token" };
+        if (state.currentProjectId > 0) {
+          d.project_id = state.currentProjectId;
         }
+        return d;
+      })(),
+      timeout: 15000,
+    }).done(function (res) {
+      if (res && res.ok && res.csrf_token) {
+        applyToken(res.csrf_token);
+        sendRequest(true);
         return;
       }
+      finishFailure(null);
+    }).fail(function () {
+      finishFailure(null);
+    });
+  }
 
-      if (typeof onDone === "function") {
-        onDone(res);
-      }
-    })
-    .fail(function (xhr) {
-      var recovered = recoverJsonResponse(xhr);
-      if (recovered) {
-        if (!recovered.ok) {
-          notify(recovered.message ? recovered.message : "Request failed.");
-          if (typeof onFail === "function") {
-            onFail(recovered);
+  function finishFailure(res) {
+    notify(res && res.message ? res.message : "Request failed.");
+    if (typeof onFail === "function") {
+      onFail(res);
+    }
+  }
+
+  function sendRequest(retried) {
+    return $.ajax(ajaxOptions)
+      .done(function (res) {
+        if (!res || !res.ok) {
+          if (!retried && isTokenError(res)) {
+            refreshTokenAndRetry();
+            return;
           }
+          finishFailure(res);
           return;
         }
 
         if (typeof onDone === "function") {
-          onDone(recovered);
+          onDone(res);
         }
-        return;
-      }
+      })
+      .fail(function (xhr) {
+        var recovered = recoverJsonResponse(xhr);
+        if (recovered) {
+          if (!recovered.ok) {
+            if (!retried && isTokenError(recovered)) {
+              refreshTokenAndRetry();
+              return;
+            }
+            finishFailure(recovered);
+            return;
+          }
 
-      var msg = "Request failed.";
-      if (xhr && xhr.status) {
-        msg += " (" + xhr.status + ")";
-      }
-      notify(msg);
-      if (typeof onFail === "function") {
-        onFail();
-      }
-    });
+          if (typeof onDone === "function") {
+            onDone(recovered);
+          }
+          return;
+        }
+
+        var msg = "Request failed.";
+        if (xhr && xhr.status) {
+          msg += " (" + xhr.status + ")";
+        }
+        notify(msg);
+        if (typeof onFail === "function") {
+          onFail();
+        }
+      });
+  }
+
+  return sendRequest(false);
 }
 
 function getCreateProjectModalInstance() {

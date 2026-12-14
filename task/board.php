@@ -54,6 +54,7 @@ if (
     // the board resilient to a stale/frozen token on the frequent read calls.
     $taskActionForCsrfCheck = trim((string) post('task_action'));
     $isReadAction = in_array($taskActionForCsrfCheck, array(
+        'get_csrf_token',
         'get_board_items',
         'get_item_detail',
         'search_child_work_items',
@@ -83,6 +84,14 @@ if (
     $taskAction = trim((string) post('task_action'));
     $safeUserName = htmlspecialchars((string) USER_NAME, ENT_QUOTES, 'UTF-8');
     $safePageTitle = htmlspecialchars((string) $pageTitle, ENT_QUOTES, 'UTF-8');
+
+    if ($taskAction === 'get_csrf_token') {
+        // A stale page can hold a CSRF token from a session that has since
+        // been replaced (another tab logging out/in, session recreation).
+        // Let the board refresh its in-memory token and retry the write
+        // instead of forcing a full reload that loses the user's context.
+        taskJsonResponse(array('ok' => 1, 'csrf_token' => cmsGetCsrfToken()));
+    }
 
     if ($taskAction === 'get_board_items') {
         $columnId = max(0, (int) post('column_id'));
