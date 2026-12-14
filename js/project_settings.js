@@ -208,15 +208,54 @@
         });
     }
 
+    function bindStatusMoveButtons(root) {
+        root.querySelectorAll('.task-project-status-row .task-project-row-move-btn').forEach(function (btn) {
+            if (btn.getAttribute('data-move-bound') === '1') {
+                return;
+            }
+            btn.setAttribute('data-move-bound', '1');
+            btn.addEventListener('click', function () {
+                var row = btn.closest('.task-project-status-row');
+                var container = row ? row.parentElement : null;
+                if (!row || !container) {
+                    return;
+                }
+                var direction = String(btn.getAttribute('data-move-direction') || '');
+                var sibling = direction === 'up' ? row.previousElementSibling : row.nextElementSibling;
+                if (!sibling || !sibling.classList.contains('task-project-status-row')) {
+                    return;
+                }
+                if (direction === 'up') {
+                    container.insertBefore(row, sibling);
+                } else {
+                    container.insertBefore(sibling, row);
+                }
+                saveSettings();
+            });
+        });
+    }
+
     function bindDynamicControls(root) {
         root.querySelectorAll('.task-project-reset-color-btn').forEach(bindResetColorButton);
         root.querySelectorAll('.task-project-worktype-row').forEach(bindIconPicker);
+        bindStatusMoveButtons(root);
         bindRemoveButtons(root);
+    }
+
+    function buildStatusMoveControls(canWrite) {
+        if (!canWrite) {
+            return '';
+        }
+        return '<div class="task-project-row-move-controls">' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm task-project-row-move-btn" data-move-direction="up" title="Move up" aria-label="Move status up"><i class="fa-solid fa-arrow-up"></i></button>' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm task-project-row-move-btn" data-move-direction="down" title="Move down" aria-label="Move status down"><i class="fa-solid fa-arrow-down"></i></button>' +
+            '</div>';
     }
 
     function buildStatusRow(status, canWrite) {
         var color = String((status && status.color) || '#DFE1E6');
         return '<div class="task-project-settings-row task-project-status-row">' +
+            buildStatusMoveControls(canWrite) +
             '<input type="hidden" name="status_ids[]" value="' + Number((status && status.id) || 0) + '">' +
             '<input type="text" class="form-control" name="status_names[]" maxlength="150" value="' + escHtml((status && status.name) || '') + '"' + (canWrite ? '' : ' disabled') + '>' +
             '<div class="task-project-color-control">' +
@@ -344,7 +383,8 @@
             }
             var row = document.createElement('div');
             row.className = 'task-project-settings-row task-project-status-row';
-            row.innerHTML = '<input type="hidden" name="status_ids[]" value="0">' +
+            row.innerHTML = buildStatusMoveControls(canEdit) +
+                '<input type="hidden" name="status_ids[]" value="0">' +
                 '<input type="text" class="form-control" name="status_names[]" maxlength="150" value="">' +
                 '<div class="task-project-color-control">' +
                 '<input type="color" class="form-control form-control-color" name="status_colors[]" value="#dfe1e6" data-default-color="#dfe1e6">' +

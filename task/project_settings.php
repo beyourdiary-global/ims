@@ -699,6 +699,12 @@ $priorityStatusId2 = isset($priorityStatusIds[1]) ? (int) $priorityStatusIds[1] 
                                 <div id="projectStatusRows" class="d-flex flex-column gap-2">
                                     <?php foreach ($statusRows as $status): ?>
                                         <div class="task-project-settings-row task-project-status-row">
+                                            <?php if ($canEdit): ?>
+                                                <div class="task-project-row-move-controls">
+                                                    <button type="button" class="btn btn-outline-secondary btn-sm task-project-row-move-btn" data-move-direction="up" title="Move up" aria-label="Move status up"><i class="fa-solid fa-arrow-up"></i></button>
+                                                    <button type="button" class="btn btn-outline-secondary btn-sm task-project-row-move-btn" data-move-direction="down" title="Move down" aria-label="Move status down"><i class="fa-solid fa-arrow-down"></i></button>
+                                                </div>
+                                            <?php endif; ?>
                                             <input type="hidden" name="status_ids[]" value="<?= (int) $status['id'] ?>">
                                             <input type="text" class="form-control" name="status_names[]" maxlength="150" value="<?= htmlspecialchars(isset($status['name']) ? (string) $status['name'] : '', ENT_QUOTES, 'UTF-8') ?>" <?= $canEdit ? '' : 'disabled' ?>>
                                             <div class="task-project-color-control">

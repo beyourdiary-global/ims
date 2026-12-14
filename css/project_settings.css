@@ -86,6 +86,24 @@
   align-items: center;
 }
 
+.task-project-status-row {
+  grid-template-columns: auto minmax(0, 1.8fr) minmax(240px, 1fr) 140px;
+}
+
+.task-project-row-move-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 32px;
+}
+
+.task-project-row-move-controls .btn {
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  line-height: 1;
+}
+
 .task-project-worktype-row {
   grid-template-columns: minmax(0, 1.8fr) 96px 140px;
   position: relative;
