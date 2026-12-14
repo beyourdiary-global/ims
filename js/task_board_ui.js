@@ -2235,7 +2235,7 @@ function taskChildWorkItemColumnDefinition(key) {
 
 function taskChildWorkItemColumnStorageKey() {
   var currentUserId = Number(state.currentUserId || (window.taskBoardConfig || {}).currentUserId || 0);
-  return "task_child_work_item_columns_v1_project_" +
+  return "task_child_work_item_columns_v2_project_" +
     String(Number(state.currentProjectId || 0)) +
     "_user_" + String(currentUserId) +
     "_parent_" + String(Number(itemDetailModalState.itemId || 0));
@@ -2251,7 +2251,7 @@ function taskChildWorkItemDefaultColumnOrder() {
 
 function taskChildWorkItemColumnSettings() {
   var defaultOrder = taskChildWorkItemDefaultColumnOrder();
-  var settings = { order: defaultOrder, widths: {}, sortKey: "", sortDirection: "asc" };
+  var settings = { order: defaultOrder, widths: {}, sortKey: "work", sortDirection: "asc" };
   try {
     var saved = JSON.parse(window.localStorage.getItem(taskChildWorkItemColumnStorageKey()) || "null");
     if (saved && Array.isArray(saved.order)) {
@@ -2363,7 +2363,16 @@ function taskChildWorkItemColumnHeaderHtml(definition) {
 }
 
 function taskChildWorkItemSortValue(row, key) {
-  if (key === "work") return String((row.work_item_key || "") + " " + (row.title || "")).toLowerCase();
+  if (key === "work") {
+    var workKey = String(row.work_item_key || "");
+    var numberMatch = workKey.match(/(\d+)\s*$/);
+    if (numberMatch) {
+      // Work keys look like "ATM-1051". Sort by the trailing number so
+      // 1037 comes before 1051 instead of comparing the whole key+title.
+      return workKey.slice(0, workKey.length - numberMatch[0].length).toLowerCase() + "|" + String(Number(numberMatch[1])).padStart(12, "0");
+    }
+    return workKey.toLowerCase();
+  }
   if (key === "work_type") return String(row.work_type_name || "Task").toLowerCase();
   if (key === "original_estimate") return Number(row.original_estimate_value || 0);
   if (key === "labels") return String((row.labels || []).map(function (label) { return label.name || ""; }).join(", ")).toLowerCase();
