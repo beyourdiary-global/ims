@@ -1873,6 +1873,28 @@
       convert_urls: false,
       relative_urls: false,
       paste_data_images: true,
+      paste_preprocess: function (editor, args) {
+        // TinyMCE turns pasted line breaks into <br>/<p> but leaves runs of
+        // literal spaces as-is. HTML collapses those on render, so keep
+        // plain-text indentation alive with non-breaking spaces. Rich HTML
+        // and image pastes are left untouched.
+        if (!args || typeof args.content !== "string") {
+          return;
+        }
+        var content = String(args.content);
+        var withoutWrappers = content
+          .replace(/<\/?p\b[^>]*>/gi, "")
+          .replace(/<br\s*\/?\s*>/gi, "");
+        if (/<[a-z][^>]*>/i.test(withoutWrappers)) {
+          return;
+        }
+        if (!/ {2,}/.test(content)) {
+          return;
+        }
+        args.content = content.replace(/ {2,}/g, function (run) {
+          return Array(run.length + 1).join("\u00a0");
+        });
+      },
       automatic_uploads: true,
       newline_behavior: "linebreak",
       style_formats: [

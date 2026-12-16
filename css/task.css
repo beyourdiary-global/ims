@@ -4117,6 +4117,10 @@ a.task-item-detail-key-text:focus-visible {
   color: #2f425c;
   font-size: 0.92rem;
   line-height: 1.45;
+  /* Pasted plain-text scripts keep their literal spaces; HTML collapses them without this. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .task-item-activity-comment-body p,
