@@ -1,6 +1,9 @@
 $(function () {
   var columnState = window.projectUserAccessColumnState || {};
   var config = window.projectUserAccessConfig || {};
+  if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === "function") {
+    window.CMSCsrf.registerHolder(function (token) { config.csrfToken = token; });
+  }
   var $form = $("#projectUserAccessForm");
   var $search = $("#projectAccessSearch");
   var $roleFilter = $("#projectAccessRoleFilter");

@@ -69,7 +69,11 @@ if (
     if (!$isReadAction) {
         $submittedToken = post('csrf_token');
         if (!cmsVerifyCsrfToken($submittedToken)) {
-            taskJsonResponse(array('ok' => 0, 'message' => 'Invalid session token. Please refresh the page and try again.'));
+            taskJsonResponse(array(
+                'ok' => 0,
+                'code' => 'CSRF_INVALID',
+                'message' => 'Invalid session token. Please refresh the page and try again.',
+            ));
         }
     }
 

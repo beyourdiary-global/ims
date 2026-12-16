@@ -9,6 +9,12 @@
   var cfg = window.sheetsConfig || {};
   var ajaxUrl = cfg.ajaxUrl || "../task/board.php";
   var csrfToken = String(cfg.csrfToken || "");
+  if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === "function") {
+    window.CMSCsrf.registerHolder(function (token) {
+      cfg.csrfToken = token;
+      csrfToken = token;
+    });
+  }
   var canEdit = !!cfg.canEdit;
   var workTypes = cfg.workTypes || [];
   var assignees = cfg.assignees || [];

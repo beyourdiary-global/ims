@@ -7,6 +7,12 @@
     var canManageStatusLabels = !!config.canManageStatusLabels;
     var ajaxUrl = typeof config.ajaxUrl === 'string' ? config.ajaxUrl : '';
     var csrfToken = typeof config.csrfToken === 'string' ? config.csrfToken : '';
+    if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === 'function') {
+        window.CMSCsrf.registerHolder(function (token) {
+            config.csrfToken = token;
+            csrfToken = token;
+        });
+    }
     var iconOptions = Array.isArray(config.iconOptions) ? config.iconOptions : [];
     var form = document.getElementById('taskProjectSettingsForm');
 

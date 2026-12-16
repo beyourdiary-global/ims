@@ -79,6 +79,11 @@ function initials(name) {
 var cfg = window.taskBoardConfig || {};
 var ajaxUrl = cfg.ajaxUrl || "";
 var csrfToken = String(cfg.csrfToken || "");
+if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === "function") {
+  window.CMSCsrf.registerHolder(function (token) {
+    csrfToken = token;
+  });
+}
 var canAdd = !!cfg.canAdd;
 var canEdit = !!cfg.canEdit;
 var canDelete = !!cfg.canDelete;
@@ -4002,9 +4007,7 @@ function postAction(payload, onDone, onFail) {
   }
 
   function isTokenError(res) {
-    return !!res
-      && typeof res.message === "string"
-      && /invalid session token/i.test(res.message);
+    return !!res && (res.code === "CSRF_INVALID" || res.code === "CSRF_STALE");
   }
 
   function refreshTokenAndRetry() {

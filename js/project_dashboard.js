@@ -1,5 +1,8 @@
 (function () {
     var config = window.projectDashboardConfig || {};
+    if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === "function") {
+        window.CMSCsrf.registerHolder(function (token) { config.csrfToken = token; });
+    }
 
     document.addEventListener('DOMContentLoaded', function () {
         var createBtn = document.getElementById('projectDashboardCreateBtn');

@@ -27,6 +27,15 @@
          may not have loaded common.php, so the stamp is optional rather than fatal. */ ?>
 <script src="<?= $SITEURL ?>/js/common.fun.js<?= function_exists('commonAssetVersion') ? '?v=' . commonAssetVersion('/js/common.fun.js') : '' ?>"></script>
 
+<!-- Shared CSRF token refresh / one-shot retry for stale tabs -->
+<script>
+window.CMSCsrfGuardConfig = {
+    endpoint: <?= json_encode(rtrim((string) $SITEURL, '/') . '/csrf_token.php', JSON_UNESCAPED_SLASHES) ?>,
+    userId: <?= (int) (isset($_SESSION['userid']) ? $_SESSION['userid'] : 0) ?>
+};
+</script>
+<script src="<?= $SITEURL ?>/js/cms_csrf_guard.js<?= function_exists('commonAssetVersion') ? '?v=' . commonAssetVersion('/js/cms_csrf_guard.js') : '' ?>"></script>
+
 <!-- Google Fonts -->
 <link href="<?= $SITEURL ?>/header/font/Roboto.css" rel="stylesheet" />
 

@@ -600,6 +600,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (!hash_equals((string) $_SESSION['customer_follow_up_csrf'], $postedCsrfToken)) {
         customerFollowUpPageFinishResponse(array(
             'success' => false,
+            'code' => 'CSRF_INVALID',
             'message' => 'Invalid session token. Please refresh and try again.',
         ));
     }

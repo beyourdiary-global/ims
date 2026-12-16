@@ -8,6 +8,12 @@
   var cfg = window.summaryConfig || {};
   var ajaxUrl = cfg.ajaxUrl || "summary.php";
   var csrfToken = String(cfg.csrfToken || "");
+  if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === "function") {
+    window.CMSCsrf.registerHolder(function (token) {
+      cfg.csrfToken = token;
+      csrfToken = token;
+    });
+  }
   var assignees = cfg.assignees || [];
   var workTypes = cfg.workTypes || [];
   var boardColumns = cfg.columns || [];

@@ -2,6 +2,9 @@
   "use strict";
 
   var config = window.taskBulkEditConfig || {};
+  if (window.CMSCsrf && typeof window.CMSCsrf.registerHolder === "function") {
+    window.CMSCsrf.registerHolder(function (token) { config.csrfToken = token; });
+  }
   var mode = config.mode === "project" ? "project" : "parent";
   var state = {
     step: 1,
